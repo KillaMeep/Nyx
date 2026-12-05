@@ -1,0 +1,405 @@
+import { Theme, Live, CoreLane, CoreGroup } from "theme.slint";
+import { TopCard } from "overview.slint";
+import { Card, ChartView, PageHead, StatList, Figure, CardTitle, Axis, SegBar, Fig, StatGrid, Btn, Toggle, Seg, Row, Line } from "parts.slint";
+
+// One logical processor: its name, a meter of its load now, a sparkline of its last minute and
+// the figure.
+component Lane inherits HorizontalLayout {
+    in property <CoreLane> lane;
+    spacing: 14px;
+    // rows share the card's height, so a tall window gives taller sparklines instead of gaps
+    min-height: 22px;
+    vertical-stretch: 1;
+    property <float> now: Live.cores[root.lane.index];
+    Text { width: 46px; text: root.lane.name; font-size: 11.5px; color: Theme.t3; vertical-alignment: center; }
+    VerticalLayout {
+        alignment: center;
+        horizontal-stretch: 1;
+        Rectangle {
+            height: 8px;
+            border-radius: 4px;
+            background: Theme.c-cpu.with-alpha(0.12);
+            Rectangle {
+                x: 0;
+                width: parent.width * max(0, min(1, root.now / 100));
+                animate width { duration: 400ms; easing: ease-out; }
+                border-radius: 4px;
+                background: Theme.c-cpu;
+            }
+        }
+    }
+    Rectangle {
+        width: 150px;
+        if root.lane.chart >= 0: ChartView { id: root.lane.chart; hoverable: false; labeled: false; }
+    }
+    Text {
+        width: 38px;
+        text: Math.round(root.now) + "%";
+        font-size: 12.5px;
+        font-weight: 600;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+        color: root.now >= 85 ? Theme.danger : root.now >= 50 ? Theme.warn : Theme.t1;
+    }
+}
+
+// A physical core: its name and the lanes of its logical processors.
+component CoreBlock inherits VerticalLayout {
+    in property <CoreGroup> group;
+    spacing: 4px;
+    vertical-stretch: 1;
+    Text { text: root.group.name; font-size: 12px; font-weight: 600; color: Theme.t2; }
+    for l in root.group.lanes: Lane { lane: l; }
+}
+
+// Every physical core in two columns, with a line about them on top.
+component CoreLanes inherits VerticalLayout {
+    spacing: 12px;
+    HorizontalLayout {
+        Text { text: Live.core-note; font-size: 12.5px; color: Theme.t2; horizontal-stretch: 1; overflow: elide; }
+        Text { text: "Now, and the last minute"; font-size: 12.5px; color: Theme.t3; }
+    }
+    HorizontalLayout {
+        spacing: 32px;
+        vertical-stretch: 1;
+        VerticalLayout {
+            spacing: 14px;
+            horizontal-stretch: 1;
+            for g in Live.core-groups-a: CoreBlock { group: g; }
+        }
+        VerticalLayout {
+            spacing: 14px;
+            horizontal-stretch: 1;
+            for g in Live.core-groups-b: CoreBlock { group: g; }
+        }
+    }
+}
+
+
+export component CpuPage inherits VerticalLayout {
+    PageHead {
+        title: "CPU";
+        meta: Live.cpu-name;
+        VerticalLayout {
+            alignment: center;
+            Seg {
+                options: ["Overall", "Logical processors"];
+                current: Live.cpu-per-core ? 1 : 0;
+                picked(i) => { Live.cpu-per-core = i == 1; }
+            }
+        }
+    }
+    VerticalLayout {
+        padding-left: 32px;
+        padding-right: 32px;
+        padding-bottom: 24px;
+        spacing: 12px;
+        vertical-stretch: 1;
+        Card {
+            vertical-stretch: 1;
+            min-height: 240px;
+            VerticalLayout {
+                padding: 20px;
+                padding-top: 16px;
+                padding-bottom: 10px;
+                spacing: 8px;
+                HorizontalLayout {
+                    spacing: 18px;
+                    Text { text: Live.cpu-util; font-family: Theme.condensed; font-weight: 600; font-size: 44px; color: Theme.c-cpu; width: 116px; vertical-alignment: center; }
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 7px;
+                        horizontal-stretch: 1;
+                        SegBar { value: Live.cpu-util-frac; tint: Theme.c-cpu; cells: 50; }
+                        HorizontalLayout {
+                            Text { text: "Utilization of all " + Live.cores.length + " logical processors"; font-size: 12.5px; color: Theme.t3; horizontal-stretch: 1; }
+                            Text { text: Live.cpu-when; font-size: 12.5px; color: Theme.t3; }
+                        }
+                    }
+                    if Live.cpu-temp-state != 3: VerticalLayout {
+                        alignment: center;
+                        width: 110px;
+                        if Live.cpu-temp-state == 0: Text { text: Live.cpu-temp; font-family: Theme.condensed; font-weight: 600; font-size: 26px; color: Theme.t1; horizontal-alignment: right; }
+                        // the driver is missing, or Nyx is not elevated: one click to turn it on
+                        if Live.cpu-temp-state != 0: Rectangle {
+                            height: 32px;
+                            Text {
+                                x: parent.width - self.width;
+                                text: Live.cpu-temp-state == 4 ? "Turning on" : "Turn on";
+                                font-size: 15px;
+                                font-weight: 600;
+                                color: on-ta.has-hover ? Theme.t1 : Theme.accent;
+                            }
+                            on-ta := TouchArea {
+                                enabled: Live.cpu-temp-state != 4;
+                                mouse-cursor: pointer;
+                                clicked => { Live.sensors-enable(); }
+                            }
+                        }
+                        Text { text: "Temperature"; font-size: 12.5px; color: Theme.t3; horizontal-alignment: right; }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        width: 110px;
+                        Text { text: Live.cpu-speed; font-family: Theme.condensed; font-weight: 600; font-size: 26px; color: Theme.t1; horizontal-alignment: right; }
+                        Text { text: "Speed"; font-size: 12.5px; color: Theme.t3; horizontal-alignment: right; }
+                    }
+                }
+                if Live.cpu-sensors != "": Text { text: Live.cpu-sensors; font-size: 12.5px; color: Theme.t2; overflow: elide; }
+                if !Live.cpu-per-core: ChartView { id: 0; vertical-stretch: 1; }
+                if Live.cpu-per-core: CoreLanes { vertical-stretch: 1; }
+                if !Live.cpu-per-core: Axis { }
+            }
+        }
+        HorizontalLayout {
+            spacing: 12px;
+            height: 250px;
+            // the processors have their own view, so the card shows who is using them instead
+            if !Live.cpu-per-core: TopCard { title: "Busiest programs"; note: "CPU, all their processes"; rows: Live.ov-top-cpu; bar: Theme.c-cpu; }
+            if Live.cpu-per-core: Card {
+                horizontal-stretch: 1;
+                VerticalLayout {
+                    padding: 20px;
+                    padding-top: 16px;
+                    spacing: 12px;
+                    CardTitle { title: "Overall"; note: "all logical processors, last 60 seconds"; }
+                    ChartView { id: 0; vertical-stretch: 1; }
+                }
+            }
+            Card {
+                width: 400px;
+                VerticalLayout {
+                    padding: 20px;
+                    padding-top: 16px;
+                    spacing: 14px;
+                    HorizontalLayout {
+                        spacing: 12px;
+                        for f in Live.cpu-figs: Fig { label: f.label; value: f.value; horizontal-stretch: 1; }
+                    }
+                    Rectangle { height: 1px; background: Theme.stroke; }
+                    StatGrid { items: Live.cpu-stats; }
+                    Rectangle { vertical-stretch: 1; }
+                }
+            }
+        }
+    }
+}
+
+component CleanerOptions inherits VerticalLayout {
+    padding: 20px;
+    padding-top: 16px;
+    padding-bottom: 8px;
+    HorizontalLayout {
+        padding-bottom: 6px;
+        Text { text: "Cleaner options"; font-size: 15px; font-weight: 600; color: Theme.t1; horizontal-stretch: 1; }
+        if !Live.elevated: Text { text: Live.os == "Windows" ? "Steps marked administrator ask for permission when they run." : "Steps marked root need Nyx to run as root."; font-size: 12px; color: Theme.t3; }
+    }
+    Row {
+        label: "Clean automatically";
+        note: "Off by default. Trimmed memory is read back from disk when a program needs it, which can make that program briefly slower.";
+        Toggle { on: Live.s-auto-clean; toggled(v) => { Live.s-auto-clean = v; Live.settings-changed(); } }
+    }
+    if Live.s-auto-clean: Line { }
+    if Live.s-auto-clean: Row {
+        label: "When memory in use passes";
+        note: "";
+        Seg {
+            options: ["70%", "80%", "90%"];
+            current: Live.s-clean-at == 70 ? 0 : Live.s-clean-at == 80 ? 1 : 2;
+            picked(i) => { Live.s-clean-at = 70 + i * 10; Live.settings-changed(); }
+        }
+    }
+    if Live.s-auto-clean: Line { }
+    if Live.s-auto-clean: Row {
+        label: "At most once every";
+        note: "";
+        Seg {
+            options: ["5 min", "15 min", "60 min"];
+            current: Live.s-clean-every == 5 ? 0 : Live.s-clean-every == 15 ? 1 : 2;
+            picked(i) => { Live.s-clean-every = i == 0 ? 5 : i == 1 ? 15 : 60; Live.settings-changed(); }
+        }
+    }
+    Line { }
+    if Live.os == "Windows": Row {
+        label: "Trim working sets";
+        note: "Asks every process to hand back pages it is not using.";
+        Toggle { on: Live.s-ws; toggled(v) => { Live.s-ws = v; Live.settings-changed(); } }
+    }
+    if Live.os == "Windows": Line { }
+    Row {
+        label: Live.os == "Windows" ? "Shrink the file cache" : "Drop the page cache";
+        note: Live.os == "Windows" ? "Releases the memory Windows keeps for recently read files." : "Releases cached file data and reclaimable kernel caches.";
+        admin: true;
+        Toggle { on: Live.s-fc; toggled(v) => { Live.s-fc = v; Live.settings-changed(); } }
+    }
+    if Live.os == "Windows": Line { }
+    if Live.os == "Windows": Row {
+        label: "Empty the standby list";
+        note: "Frees cached pages no program is using right now. Files may load slower until the cache fills again.";
+        admin: true;
+        Toggle { on: Live.s-sb; toggled(v) => { Live.s-sb = v; Live.settings-changed(); } }
+    }
+    if Live.os == "Windows" && !Live.s-sb: Line { }
+    if Live.os == "Windows" && !Live.s-sb: Row {
+        label: "Empty only low-priority standby";
+        note: "A gentler option: keeps the cache Windows expects to need soon.";
+        admin: true;
+        Toggle { on: Live.s-lsb; toggled(v) => { Live.s-lsb = v; Live.settings-changed(); } }
+    }
+    if Live.os == "Windows": Line { }
+    if Live.os == "Windows": Row {
+        label: "Write out modified pages";
+        note: "Saves changed pages to the page file so they can be freed. Causes disk writes.";
+        admin: true;
+        Toggle { on: Live.s-mod; toggled(v) => { Live.s-mod = v; Live.settings-changed(); } }
+    }
+}
+
+export component MemoryPage inherits Rectangle {
+    property <int> tip: -1;
+    VerticalLayout {
+    width: 100%;
+    height: 100%;
+    PageHead { title: "Memory"; meta: Live.mem-meta; }
+    VerticalLayout {
+        padding-left: 32px;
+        padding-right: 32px;
+        padding-bottom: 24px;
+        spacing: 12px;
+        vertical-stretch: 1;
+        Card {
+            VerticalLayout {
+                padding: 20px;
+                padding-top: 16px;
+                spacing: 12px;
+                HorizontalLayout {
+                    spacing: 28px;
+                    for f[i] in Live.mem-figs: Fig { label: f.label; value: f.value; tint: i == 0 ? Theme.c-mem : Theme.t1; horizontal-stretch: 1; }
+                }
+                // what the memory is doing, left to right; hover a part to learn what it means
+                bar := Rectangle {
+                    height: 26px;
+                    property <length> gap: 3px;
+                    for s[i] in Live.mem-comp: Rectangle {
+                        property <float> before: i == 0 ? 0 : i == 1 ? Live.mem-comp[0].frac : i == 2 ? Live.mem-comp[0].frac + Live.mem-comp[1].frac : Live.mem-comp[0].frac + Live.mem-comp[1].frac + Live.mem-comp[2].frac;
+                        x: bar.width * self.before + (i == 0 ? 0 : bar.gap / 2);
+                        width: max(0px, bar.width * s.frac - (i == 0 || i == Live.mem-comp.length - 1 ? bar.gap / 2 : bar.gap));
+                        animate x, width { duration: 480ms; easing: cubic-bezier(0.4, 0, 0.2, 1); }
+                        border-radius: 5px;
+                        background: root.tip == i ? s.color : s.color.with-alpha(root.tip == -1 ? 0.9 : 0.5);
+                        TouchArea {
+                            changed has-hover => { root.tip = self.has-hover ? i : (root.tip == i ? -1 : root.tip); }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 22px;
+                    height: 34px;
+                    if root.tip == -1: HorizontalLayout {
+                        spacing: 22px;
+                        alignment: start;
+                        for s[i] in Live.mem-comp: HorizontalLayout {
+                            spacing: 7px;
+                            Rectangle { width: 9px; height: 9px; y: 4px; border-radius: 3px; background: s.color; }
+                            Text { text: s.label + " " + s.value; font-size: 12.5px; color: Theme.t2; }
+                        }
+                        Text { text: "Hover the bar for what each part means"; font-size: 12.5px; color: Theme.t3; horizontal-stretch: 1; horizontal-alignment: right; }
+                    }
+                    if root.tip >= 0: HorizontalLayout {
+                        spacing: 10px;
+                        Rectangle { width: 9px; height: 9px; y: 4px; border-radius: 3px; background: Live.mem-comp[root.tip].color; }
+                        Text { text: Live.mem-comp[root.tip].label + " · " + Live.mem-comp[root.tip].value; font-size: 12.5px; font-weight: 600; color: Theme.t1; }
+                        Text { text: Live.mem-comp[root.tip].tip; font-size: 12.5px; color: Theme.t2; wrap: word-wrap; horizontal-stretch: 1; }
+                    }
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 12px;
+            vertical-stretch: 1;
+            Card {
+                horizontal-stretch: 1;
+                VerticalLayout {
+                    padding: 20px;
+                    padding-top: 16px;
+                    padding-bottom: 10px;
+                    spacing: 8px;
+                    HorizontalLayout {
+                        CardTitle { title: "In use"; note: "last 60 seconds, out of " + Live.mem-total; }
+                        Text { text: Live.mem-when; font-size: 12.5px; color: Theme.t3; }
+                    }
+                    ChartView { id: 1; vertical-stretch: 1; }
+                    Axis { }
+                }
+            }
+            VerticalLayout {
+                width: 380px;
+                spacing: 12px;
+                Card {
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        padding: 20px;
+                        padding-top: 16px;
+                        spacing: 4px;
+                        CardTitle { title: "Details"; note: ""; }
+                        StatList { items: Live.mem-stats; }
+                        Rectangle { vertical-stretch: 1; }
+                    }
+                }
+                Card {
+                    VerticalLayout {
+                        padding: 20px;
+                        padding-top: 16px;
+                        padding-bottom: 16px;
+                        spacing: 12px;
+                        HorizontalLayout {
+                            Text { text: "Memory cleaner"; font-size: 14px; font-weight: 600; color: Theme.t1; horizontal-stretch: 1; }
+                            Text {
+                                text: Live.cleaner-options ? "Done" : "Options";
+                                font-size: 12.5px;
+                                color: Theme.accent;
+                                TouchArea { mouse-cursor: pointer; clicked => { Live.cleaner-options = !Live.cleaner-options; } }
+                            }
+                        }
+                        Text { text: Live.clean-note != "" ? Live.clean-note : "Frees memory that programs hold but are not using, and cached memory nothing needs right now."; font-size: 12.5px; color: Theme.t3; wrap: word-wrap; }
+                        HorizontalLayout {
+                            spacing: 12px;
+                            Btn {
+                                text: Live.cleaning ? "Cleaning…" : "Clean now";
+                                primary: true;
+                                icon: @image-url("../assets/icons/broom.svg");
+                                enabled: !Live.cleaning;
+                                clicked => { Live.clean-now(); }
+                            }
+                            Text { text: Live.s-auto-clean ? "Automatic: above " + Live.s-clean-at + "%, at most every " + Live.s-clean-every + " min" : "Automatic cleaning is off"; font-size: 12px; color: Theme.t3; vertical-alignment: center; horizontal-stretch: 1; wrap: word-wrap; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    }
+    // cleaner options, over the page
+    if Live.cleaner-options: Rectangle {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        background: Theme.bg.with-alpha(0.8);
+        TouchArea { clicked => { Live.cleaner-options = false; } }
+        Card {
+            x: root.width - self.width - 32px;
+            y: 76px;
+            width: 520px;
+            height: min(root.height - 100px, opts.preferred-height + 2px);
+            background: Theme.card2;
+            border-color: Theme.stroke2;
+            TouchArea { }
+            Flickable {
+                content-height: opts.preferred-height;
+                opts := CleanerOptions { width: parent.width; }
+            }
+        }
+    }
+}
+

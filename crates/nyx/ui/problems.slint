@@ -1,0 +1,92 @@
+// Recent problems: crashes, hangs, blue screens and hardware errors of the last week.
+import { Theme, Live, ProblemRow, ProblemKind } from "theme.slint";
+import { Card, PageHead, Btn } from "parts.slint";
+
+// the color of each kind (see nyx_core::problems::Kind, in order)
+global Kinds {
+    pure function tint(k: int) -> color {
+        return k == 0 || k == 2 || k == 6 ? Theme.danger : k == 1 || k == 3 ? Theme.warn : k == 4 ? Theme.c-gpu : k == 5 ? Theme.c-disk : Theme.t3;
+    }
+}
+
+component KindChip inherits Rectangle {
+    in property <ProblemKind> k;
+    in property <bool> on;
+    height: 52px;
+    width: max(120px, row.preferred-width + 28px);
+    border-radius: Theme.r-ctl;
+    background: root.on ? Theme.card2 : ta.has-hover ? Theme.hover : Theme.card;
+    border-width: 1px;
+    border-color: root.on ? Kinds.tint(root.k.kind).with-alpha(0.7) : Theme.stroke;
+    row := VerticalLayout {
+        x: 14px;
+        alignment: center;
+        spacing: 1px;
+        Text { text: root.k.count; font-family: Theme.condensed; font-weight: 600; font-size: 20px; color: Kinds.tint(root.k.kind); }
+        Text { text: root.k.label; font-size: 12px; color: Theme.t3; }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { Live.problems-filter = root.on ? -1 : root.k.kind; }
+    }
+}
+
+component ProblemLine inherits Rectangle {
+    in property <ProblemRow> p;
+    height: 58px;
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 14px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle { width: 8px; height: 8px; border-radius: 4px; background: Kinds.tint(root.p.kind); }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            spacing: 2px;
+            Text { text: root.p.title + (root.p.count > 1 ? "  \u{00b7}  " + root.p.count + " times" : ""); font-size: 14px; color: Theme.t1; overflow: elide; }
+            if root.p.detail != "": Text { text: root.p.detail; font-size: 12.5px; color: Theme.t3; overflow: elide; }
+        }
+        Text { text: root.p.when; font-size: 12.5px; color: Theme.t2; vertical-alignment: center; horizontal-alignment: right; }
+    }
+    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.stroke; }
+}
+
+export component ProblemsPage inherits VerticalLayout {
+    PageHead {
+        title: "Recent problems";
+        meta: Live.problems-note;
+        VerticalLayout {
+            alignment: center;
+            Btn { text: "Check again"; icon: @image-url("../assets/icons/arrow-clockwise.svg"); clicked => { Live.problems-refresh(); } }
+        }
+    }
+    VerticalLayout {
+        padding-left: 32px;
+        padding-right: 32px;
+        padding-bottom: 24px;
+        spacing: 14px;
+        vertical-stretch: 1;
+        if Live.problem-kinds.length > 0: HorizontalLayout {
+            spacing: 10px;
+            alignment: start;
+            for k in Live.problem-kinds: KindChip { k: k; on: Live.problems-filter == k.kind; }
+        }
+        Card {
+            vertical-stretch: 1;
+            if Live.problems.length == 0: Text {
+                text: "Nothing went wrong in the last 7 days.";
+                font-size: 14px;
+                color: Theme.t2;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            list := Flickable {
+                viewport-height: Live.problems.length * 58px;
+                for p[i] in Live.problems: ProblemLine { y: i * 58px; width: list.width; p: p; }
+            }
+        }
+    }
+}

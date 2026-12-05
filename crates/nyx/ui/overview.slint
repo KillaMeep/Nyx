@@ -1,0 +1,157 @@
+import { Theme, Live, TopRow, Insight } from "theme.slint";
+import { Card, ChartView, PageHead, Badge, StatList, SegBar } from "parts.slint";
+
+// One resource at a glance, in its own color; clicking it opens its page.
+component Tile inherits Rectangle {
+    in property <string> title;
+    in property <image> icon;
+    in property <color> tint;
+    in property <string> value;
+    in property <string> sub;
+    // 0 to 1 for a meter; below 0 for none (throughput has no ceiling)
+    in property <float> frac: -1;
+    in property <int> chart;
+    in property <int> page;
+    horizontal-stretch: 1;
+    min-width: 150px;
+    clip: true;
+    border-radius: Theme.r-card;
+    background: ta.has-hover ? root.tint.with-alpha(0.07) : root.tint.with-alpha(0.035);
+    border-width: 1px;
+    border-color: ta.has-hover ? root.tint.with-alpha(0.55) : root.tint.with-alpha(0.22);
+    animate background, border-color { duration: 120ms; }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { Live.page = root.page; }
+    }
+    VerticalLayout {
+        padding: 16px;
+        padding-bottom: 0;
+        spacing: 4px;
+        HorizontalLayout {
+            spacing: 8px;
+            VerticalLayout { alignment: center; Image { width: 16px; height: 16px; source: root.icon; colorize: root.tint; } }
+            Text { text: root.title; font-size: 13px; font-weight: 600; color: Theme.t1; overflow: elide; horizontal-stretch: 1; }
+        }
+        Text { text: root.value; font-family: Theme.condensed; font-weight: 600; font-size: 32px; color: root.tint; }
+        if root.frac >= 0: SegBar { value: root.frac; tint: root.tint; cells: 16; gap: 2px; }
+        Text { text: root.sub; font-size: 12px; color: Theme.t3; overflow: elide; }
+        ChartView { id: root.chart; vertical-stretch: 1; hoverable: false; min-height: 50px; }
+    }
+}
+
+component TopView inherits Rectangle {
+    in property <TopRow> r;
+    in property <color> bar;
+    height: 36px;
+    border-radius: 6px;
+    background: ta.has-hover ? Theme.hover : transparent;
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            Live.page = 0;
+            Live.select(root.r.pid);
+        }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) {
+                Live.menu-open(root.r.key, root.r.pid);
+                Live.show-menu-at(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 9px;
+        VerticalLayout {
+            alignment: center;
+            if root.r.has-icon: Image { width: 20px; height: 20px; source: root.r.icon; }
+            if !root.r.has-icon: Badge { letter: root.r.initial; tint: root.r.tint; }
+        }
+        Text { horizontal-stretch: 1; min-width: 0; preferred-width: 0; text: root.r.name; font-size: 13.5px; color: Theme.t1; vertical-alignment: center; overflow: elide; }
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 52px;
+                height: 6px;
+                border-radius: 3px;
+                background: root.bar.with-alpha(0.12);
+                Rectangle { animate width { duration: 480ms; easing: cubic-bezier(0.4, 0, 0.2, 1); } x: 0; width: max(6px, parent.width * min(1, root.r.frac)); border-radius: 3px; background: root.bar; }
+            }
+        }
+        Text { width: 62px; text: root.r.value; font-size: 13px; color: Theme.t1; vertical-alignment: center; horizontal-alignment: right; }
+    }
+}
+
+export component TopCard inherits Card {
+    in property <string> title;
+    in property <string> note;
+    in property <[TopRow]> rows;
+    in property <color> bar;
+    horizontal-stretch: 1;
+    VerticalLayout {
+        padding: 12px;
+        padding-top: 16px;
+        spacing: 2px;
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            padding-bottom: 6px;
+            spacing: 8px;
+            Text { text: root.title; font-size: 14px; font-weight: 600; color: Theme.t1; }
+            Text { text: root.note; font-size: 12px; color: Theme.t3; horizontal-stretch: 1; horizontal-alignment: right; vertical-alignment: center; }
+        }
+        for r in root.rows: TopView { r: r; bar: root.bar; }
+        Rectangle { vertical-stretch: 1; }
+    }
+}
+
+export component OverviewPage inherits VerticalLayout {
+    PageHead {
+        title: Live.ov-headline;
+        meta: Live.ov-meta;
+    }
+    VerticalLayout {
+        padding-left: 32px;
+        padding-right: 32px;
+        padding-bottom: 24px;
+        spacing: 12px;
+        vertical-stretch: 1;
+        HorizontalLayout {
+            spacing: 12px;
+            height: 212px;
+            Tile { title: "CPU"; icon: @image-url("../assets/icons/cpu.svg"); tint: Theme.c-cpu; value: Live.ov-cpu; sub: Live.ov-cpu-sub; frac: Live.ov-cpu-frac; chart: 17; page: 1; }
+            Tile { title: "Memory"; icon: @image-url("../assets/icons/memory.svg"); tint: Theme.c-mem; value: Live.ov-mem; sub: Live.ov-mem-sub; frac: Live.ov-mem-frac; chart: 18; page: 2; }
+            if Live.has-gpu: Tile { title: Live.side-gpu-label; icon: @image-url("../assets/icons/graphics-card.svg"); tint: Theme.c-gpu; value: Live.side-gpu; sub: Live.ov-gpu-sub; frac: Live.ov-gpu-frac; chart: 19; page: 3; }
+            Tile { title: "Disks"; icon: @image-url("../assets/icons/hard-drives.svg"); tint: Theme.c-disk; value: Live.side-disk; sub: Live.ov-disk-sub; frac: Live.ov-disk-frac; chart: 20; page: 4; }
+            if Live.has-net: Tile { title: "Network"; icon: @image-url("../assets/icons/network.svg"); tint: Theme.c-net; value: Live.side-net; sub: Live.ov-net-sub; chart: 21; page: 5; }
+        }
+        HorizontalLayout {
+            spacing: 12px;
+            vertical-stretch: 1;
+            TopCard { title: "Busiest programs"; note: "CPU, all their processes"; rows: Live.ov-top-cpu; bar: Theme.c-cpu; }
+            TopCard { title: "Largest programs"; note: "memory"; rows: Live.ov-top-mem; bar: Theme.c-mem; }
+            Card {
+                width: 320px;
+                VerticalLayout {
+                    padding: 20px;
+                    padding-top: 16px;
+                    spacing: 10px;
+                    Text { text: "Worth knowing"; font-size: 14px; font-weight: 600; color: Theme.t1; }
+                    for i in Live.ov-insights: HorizontalLayout {
+                        spacing: 10px;
+                        VerticalLayout {
+                            padding-top: 5px;
+                            alignment: start;
+                            Rectangle { width: 8px; height: 8px; border-radius: 4px; background: i.tint; }
+                        }
+                        Text { text: i.text; font-size: 12.5px; color: Theme.t2; wrap: word-wrap; horizontal-stretch: 1; }
+                    }
+                    Rectangle { vertical-stretch: 1; }
+                    Rectangle { height: 1px; background: Theme.stroke; }
+                    StatList { items: Live.ov-sys; }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,238 @@
+import { Theme, Live, DiskTile, ThemeCard, TopRow, ProcRow, Stat, MemSeg, HeatRow, CoreLane, CoreGroup, PowerPlan, BatteryCard, ProblemRow, ProblemKind, LockRow, Insight, DevTab, EngineRow, GpuProcRow, VolRow, ConnRow, StartupRow, ServiceRow } from "theme.slint";
+import { NavItem, TitleBar, Btn } from "parts.slint";
+import { Enter } from "kit.slint";
+import { ProcessesPage } from "processes.slint";
+import { CpuPage, MemoryPage } from "resources.slint";
+import { GpuPage } from "gpu.slint";
+import { DiskPage, NetworkPage } from "storage.slint";
+import { StartupPage, ServicesPage } from "system.slint";
+import { OverviewPage } from "overview.slint";
+import { SettingsPage } from "settings.slint";
+import { PowerPage } from "power.slint";
+import { ProblemsPage } from "problems.slint";
+import { LocksPage } from "locks.slint";
+import { ProcMenu } from "procmenu.slint";
+
+export { Theme, Live, DiskTile, ThemeCard, TopRow, ProcRow, Stat, MemSeg, HeatRow, CoreLane, CoreGroup, PowerPlan, BatteryCard, ProblemRow, ProblemKind, LockRow, Insight, DevTab, EngineRow, GpuProcRow, VolRow, ConnRow, StartupRow, ServiceRow }
+
+export component AppWindow inherits Window {
+    title: "Nyx";
+    icon: @image-url("../assets/icons/nyx-256.png");
+    preferred-width: 1280px;
+    preferred-height: 800px;
+    min-width: 960px;
+    min-height: 620px;
+    background: Live.glass ? Theme.bg.with-alpha(Theme.glass-alpha) : Theme.bg;
+    default-font-family: "Nyx Sans";
+    default-font-size: 14px;
+    always-on-top: Live.s-on-top;
+
+    VerticalLayout {
+        if Live.custom-title: TitleBar { }
+        HorizontalLayout {
+            VerticalLayout {
+                width: 220px;
+                padding: 10px;
+                padding-top: 12px;
+                spacing: 2px;
+                NavItem {
+                    icon: @image-url("../assets/icons/squares-four.svg");
+                    label: "Overview";
+                    active: Live.page == 8;
+                    clicked => { Live.page = 8; }
+                }
+                NavItem {
+                    icon: @image-url("../assets/icons/list-bullets.svg");
+                    label: "Processes";
+                    active: Live.page == 0;
+                    clicked => { Live.page = 0; }
+                }
+                HorizontalLayout {
+                    padding-left: 10px;
+                    Text {
+                        text: "Resources";
+                        color: Theme.t3;
+                        font-size: 11.5px;
+                        height: 32px;
+                        vertical-alignment: bottom;
+                    }
+                }
+                Rectangle { height: 4px; }
+                NavItem {
+                    icon: @image-url("../assets/icons/cpu.svg");
+                    label: "CPU";
+                    tint: Theme.c-cpu;
+                    value: Live.side-cpu;
+                    chart: 2;
+                    active: Live.page == 1;
+                    clicked => { Live.page = 1; }
+                }
+                NavItem {
+                    icon: @image-url("../assets/icons/memory.svg");
+                    label: "Memory";
+                    tint: Theme.c-mem;
+                    value: Live.side-mem;
+                    chart: 3;
+                    active: Live.page == 2;
+                    clicked => { Live.page = 2; }
+                }
+                if Live.has-gpu: NavItem {
+                    icon: @image-url("../assets/icons/graphics-card.svg");
+                    label: Live.side-gpu-label;
+                    tint: Theme.c-gpu;
+                    value: Live.side-gpu;
+                    chart: 7;
+                    active: Live.page == 3;
+                    clicked => { Live.page = 3; }
+                }
+                NavItem {
+                    icon: @image-url("../assets/icons/hard-drives.svg");
+                    label: "Disks";
+                    tint: Theme.c-disk;
+                    value: Live.side-disk;
+                    chart: 8;
+                    active: Live.page == 4;
+                    clicked => { Live.page = 4; }
+                }
+                if Live.has-net: NavItem {
+                    icon: @image-url("../assets/icons/network.svg");
+                    label: "Network";
+                    tint: Theme.c-net;
+                    value: Live.side-net;
+                    chart: 9;
+                    active: Live.page == 5;
+                    clicked => { Live.page = 5; }
+                }
+                HorizontalLayout {
+                    padding-left: 10px;
+                    Text {
+                        text: "System";
+                        color: Theme.t3;
+                        font-size: 11.5px;
+                        height: 32px;
+                        vertical-alignment: bottom;
+                    }
+                }
+                Rectangle { height: 4px; }
+                NavItem {
+                    icon: @image-url("../assets/icons/rocket-launch.svg");
+                    label: "Startup apps";
+                    active: Live.page == 6;
+                    clicked => { Live.page = 6; }
+                }
+                NavItem {
+                    icon: @image-url("../assets/icons/gear-six.svg");
+                    label: "Services";
+                    active: Live.page == 7;
+                    clicked => { Live.page = 7; }
+                }
+                NavItem {
+                    icon: @image-url("../assets/icons/lightning.svg");
+                    label: "Power";
+                    active: Live.page == 10;
+                    clicked => { Live.page = 10; }
+                }
+                NavItem {
+                    icon: @image-url("../assets/icons/warning-circle.svg");
+                    label: "Recent problems";
+                    active: Live.page == 11;
+                    clicked => { Live.page = 11; }
+                }
+                NavItem {
+                    icon: @image-url("../assets/icons/lock.svg");
+                    label: "File in use";
+                    active: Live.page == 12;
+                    clicked => { Live.page = 12; }
+                }
+                Rectangle { vertical-stretch: 1; }
+                NavItem {
+                    icon: @image-url("../assets/icons/sliders-horizontal.svg");
+                    label: "Settings";
+                    active: Live.page == 9;
+                    clicked => { Live.page = 9; }
+                }
+                Rectangle { height: 8px; }
+                HorizontalLayout {
+                    padding-left: 10px;
+                    Text {
+                        text: "Nyx " + Live.version;
+                        color: Theme.t3;
+                        font-size: 11.5px;
+                    }
+                }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+                if Live.page == 0: Enter { width: parent.width; height: parent.height; ProcessesPage { width: parent.width; height: parent.height; } }
+                if Live.page == 1: Enter { width: parent.width; height: parent.height; CpuPage { width: parent.width; height: parent.height; } }
+                if Live.page == 2: Enter { width: parent.width; height: parent.height; MemoryPage { width: parent.width; height: parent.height; } }
+                if Live.page == 3: Enter { width: parent.width; height: parent.height; GpuPage { width: parent.width; height: parent.height; } }
+                if Live.page == 4: Enter { width: parent.width; height: parent.height; DiskPage { width: parent.width; height: parent.height; } }
+                if Live.page == 5: Enter { width: parent.width; height: parent.height; NetworkPage { width: parent.width; height: parent.height; } }
+                if Live.page == 6: Enter { width: parent.width; height: parent.height; StartupPage { width: parent.width; height: parent.height; } }
+                if Live.page == 7: Enter { width: parent.width; height: parent.height; ServicesPage { width: parent.width; height: parent.height; } }
+                if Live.page == 10: Enter { width: parent.width; height: parent.height; PowerPage { width: parent.width; height: parent.height; } }
+                if Live.page == 11: Enter { width: parent.width; height: parent.height; ProblemsPage { width: parent.width; height: parent.height; } }
+                if Live.page == 12: Enter { width: parent.width; height: parent.height; LocksPage { width: parent.width; height: parent.height; } }
+                if Live.page == 8: Enter { width: parent.width; height: parent.height; OverviewPage { width: parent.width; height: parent.height; } }
+                if Live.page == 9: Enter { width: parent.width; height: parent.height; SettingsPage { width: parent.width; height: parent.height; } }
+            }
+        }
+    }
+
+    // asked once: what running as administrator adds, set up or not
+    if Live.admin-offer: Rectangle {
+        x: root.width - self.width - 24px;
+        y: root.height - self.height - 24px;
+        width: 380px;
+        height: offer.preferred-height;
+        border-radius: 12px;
+        background: Theme.card2;
+        border-width: 1px;
+        border-color: Theme.stroke2;
+        drop-shadow-blur: 18px;
+        drop-shadow-color: #00000080;
+        offer := VerticalLayout {
+            padding: 18px;
+            spacing: 10px;
+            Text { text: "See temperatures, fans and network use"; font-size: 14px; font-weight: 600; color: Theme.t1; wrap: word-wrap; }
+            Text {
+                text: "Nyx can show CPU temperature, fan speeds and each program's network use, and clean memory without asking each time. Windows allows these only for programs running as administrator. Set up asks once; after that Nyx starts that way on its own.";
+                font-size: 12.5px;
+                color: Theme.t2;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                Btn { text: "Not now"; has-icon: false; clicked => { Live.admin-offer-answer(false); } }
+                Btn { text: "Set up"; has-icon: false; primary: true; clicked => { Live.admin-offer-answer(true); } }
+            }
+        }
+    }
+
+    if Live.toast != "": Rectangle {
+        x: (root.width - self.width) / 2;
+        y: root.height - self.height - 24px;
+        height: 40px;
+        width: toast-text.preferred-width + 32px;
+        border-radius: 10px;
+        background: Theme.card2;
+        border-width: 1px;
+        border-color: Theme.stroke2;
+        toast-text := Text {
+            text: Live.toast;
+            color: Theme.t1;
+            font-size: 13.5px;
+        }
+    }
+
+    // the process menu, for every page
+    property <int> menu-shown: Live.menu-shown;
+    changed menu-shown => { proc-menu.show(); }
+    proc-menu := PopupWindow {
+        x: min(Live.menu-at-x, root.width - 236px);
+        y: min(Live.menu-at-y, root.height - 380px);
+        ProcMenu { }
+    }
+}

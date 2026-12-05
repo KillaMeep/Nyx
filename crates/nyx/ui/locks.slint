@@ -1,0 +1,104 @@
+// File in use: which programs hold a file or folder open, with a way to end them.
+import { Theme, Live, LockRow } from "theme.slint";
+import { Card, PageHead, Btn } from "parts.slint";
+
+component LockLine inherits Rectangle {
+    in property <LockRow> l;
+    height: 58px + root.l.lines * 18px;
+    background: ta.has-hover ? Theme.hover : transparent;
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { Live.page = 0; Live.select(root.l.pid); }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) {
+                Live.menu-open("", root.l.pid);
+                Live.show-menu-at(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            spacing: 2px;
+            Text { text: root.l.name; font-size: 14px; color: Theme.t1; overflow: elide; }
+            Text { text: root.l.sub; font-size: 12.5px; color: Theme.t3; overflow: elide; }
+            if root.l.lines > 0: Text { text: root.l.files; font-size: 12.5px; color: Theme.t2; overflow: elide; }
+        }
+        VerticalLayout {
+            alignment: center;
+            Btn { text: "Show in Processes"; has-icon: false; clicked => { Live.page = 0; Live.select(root.l.pid); } }
+        }
+        VerticalLayout {
+            alignment: center;
+            Btn { text: "End task"; icon: @image-url("../assets/icons/x-circle.svg"); clicked => { Live.end-task(root.l.pid); Live.lock-check(Live.lock-path); } }
+        }
+    }
+    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.stroke; }
+}
+
+export component LocksPage inherits VerticalLayout {
+    PageHead { title: "File in use"; meta: "Paste a path, or drop a file or folder on the window"; }
+    VerticalLayout {
+        padding-left: 32px;
+        padding-right: 32px;
+        padding-bottom: 24px;
+        spacing: 14px;
+        vertical-stretch: 1;
+        HorizontalLayout {
+            spacing: 10px;
+            Rectangle {
+                horizontal-stretch: 1;
+                height: 38px;
+                border-radius: Theme.r-ctl;
+                background: Theme.card;
+                border-width: 1px;
+                border-color: path.has-focus ? Theme.accent.with-alpha(0.55) : Theme.stroke;
+                if path.text == "": Text { x: 12px; text: "C:\\path\\to\\file or folder"; color: Theme.t3; font-size: 13.5px; }
+                path := TextInput {
+                    x: 12px;
+                    width: parent.width - 24px;
+                    text <=> Live.lock-path;
+                    color: Theme.t1;
+                    font-size: 13.5px;
+                    vertical-alignment: center;
+                    single-line: true;
+                    accepted => { Live.lock-check(self.text); }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                Btn {
+                    text: Live.lock-busy ? "Checking" : "Check";
+                    icon: @image-url("../assets/icons/magnifying-glass.svg");
+                    primary: true;
+                    enabled: !Live.lock-busy && Live.lock-path != "";
+                    clicked => { Live.lock-check(Live.lock-path); }
+                }
+            }
+        }
+        Card {
+            vertical-stretch: 1;
+            if Live.lockers.length == 0: Text {
+                text: Live.lock-note != "" ? Live.lock-note : "Shows the programs that keep a file from being moved, renamed or deleted.";
+                font-size: 14px;
+                color: Theme.t2;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            if Live.lockers.length > 0: VerticalLayout {
+                Text { text: Live.lock-note; font-size: 12.5px; color: Theme.t3; height: 36px; vertical-alignment: center; x: 16px; }
+                list := Flickable {
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        alignment: start;
+                        for l in Live.lockers: LockLine { l: l; }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,597 @@
+import "../assets/fonts/NyxSans-Regular.ttf";
+import "../assets/fonts/NyxSans-Medium.ttf";
+import "../assets/fonts/NyxSans-SemiBold.ttf";
+import "../assets/fonts/NyxSansCondensed-SemiBold.ttf";
+
+export global Theme {
+    in-out property <color> bg: #0e1015;
+    in-out property <color> card: #151820;
+    in-out property <color> card2: #1a1e27;
+    in-out property <color> raised: #212634;
+    in-out property <color> stroke: #96aaff13;
+    in-out property <color> stroke2: #96aaff24;
+    in-out property <color> hover: #96aaff0f;
+    in-out property <color> t1: #eef1f7;
+    in-out property <color> t2: #b4bccb;
+    in-out property <color> t3: #808a9c;
+    in-out property <color> accent: #5ee6b0;
+    in-out property <color> accent-ink: #052116;
+    in-out property <color> cached: #6f86b8;
+    in-out property <color> violet: #b9a3ff;
+    in-out property <color> warn: #f5d76e;
+    in-out property <color> danger: #ff8f8f;
+    // one color per resource, used for its graphs, values and sidebar entry (must match main.rs)
+    in-out property <color> c-cpu: #5ee6b0;
+    in-out property <color> c-mem: #e07bf0;
+    in-out property <color> c-gpu: #6aa8ff;
+    in-out property <color> c-disk: #ffb05c;
+    in-out property <color> c-net: #f5e46b;
+    in-out property <color> c-disk2: #ff7a8c;
+    in-out property <color> c-net2: #5fd3f0;
+    in-out property <length> r-card: 12px;
+    in-out property <length> r-ctl: 8px;
+    in-out property <bool> light;
+    // how opaque surfaces are when the window is translucent
+    in-out property <float> glass-alpha: 0.55;
+    out property <string> condensed: "Nyx Sans Condensed";
+}
+
+export struct ThemeCard {
+    name: string,
+    bg: color,
+    card: color,
+    stroke: color,
+    text: color,
+    muted: color,
+    accent: color,
+    c1: color,
+    c2: color,
+    c3: color,
+    c4: color,
+    c5: color,
+    radius: length,
+}
+
+export struct ProcRow {
+    // 0 a section heading (Apps, Background processes), 1 a process or group, 2 a process inside an open group
+    kind: int,
+    key: string,
+    pid: int,
+    name: string,
+    initial: string,
+    tint: color,
+    icon: image,
+    has-icon: bool,
+    count: int,
+    expanded: bool,
+    status: string,
+    pid-text: string,
+    cpu: float,
+    cpu-text: string,
+    mem: float,
+    mem-text: string,
+    disk: float,
+    disk-text: string,
+    net: float,
+    net-text: string,
+    gpu: float,
+    gpu-text: string,
+    engine: string,
+    suspended: bool,
+    threads-text: string,
+    uptime-text: string,
+    path: string,
+    // ended while the list was held still under the pointer; dropped once it moves again
+    gone: bool,
+    // in the tree view: how many levels below a top process
+    depth: int,
+}
+
+export struct DevTab {
+    label: string,
+    value: string,
+}
+
+export struct EngineRow {
+    name: string,
+    value: string,
+    note: string,
+    color: color,
+    active: bool,
+    shown: bool,
+}
+
+export struct GpuProcRow {
+    pid: int,
+    pid-text: string,
+    name: string,
+    initial: string,
+    tint: color,
+    engines: string,
+    gpu: float,
+    gpu-text: string,
+    ded-text: string,
+    shared-text: string,
+}
+
+// one disk in the Disks mosaic
+export struct DiskTile {
+    name: string,
+    model: string,
+    kind: string,
+    read: string,
+    write: string,
+    active: string,
+    used-frac: float,
+    used-text: string,
+    health: string,
+    health-ok: bool,
+}
+
+export struct VolRow {
+    name: string,
+    detail: string,
+    frac: float,
+}
+
+export struct ConnRow {
+    pid: int,
+    name: string,
+    initial: string,
+    tint: color,
+    pid-text: string,
+    proto: string,
+    local: string,
+    remote: string,
+    state: string,
+}
+
+export struct StartupRow {
+    name: string,
+    initial: string,
+    tint: color,
+    icon: image,
+    has-icon: bool,
+    command: string,
+    source: string,
+    enabled: bool,
+}
+
+export struct ServiceRow {
+    name: string,
+    display: string,
+    state: string,
+    running: bool,
+    start: string,
+    pid-text: string,
+    description: string,
+}
+
+export struct TopRow {
+    pid: int,
+    // "p:<program>" for a program with several processes, so the menu acts on all of them
+    key: string,
+    name: string,
+    initial: string,
+    tint: color,
+    icon: image,
+    has-icon: bool,
+    value: string,
+    frac: float,
+}
+
+// one logical processor in the per-core view: `index` reads its load from Live.cores
+export struct CoreLane {
+    name: string,
+    // reads the load from Live.cores
+    index: int,
+    // the chart slot of its sparkline, or -1 (past the first 64 processors)
+    chart: int,
+}
+
+// a physical core and its logical processors
+export struct CoreGroup {
+    name: string,
+    lanes: [CoreLane],
+}
+
+// a process holding a file open
+export struct LockRow {
+    pid: int,
+    name: string,
+    // "PID 1234", or the service's name too
+    sub: string,
+    // for a folder: what inside it the process holds, one per line, and how many lines
+    files: string,
+    lines: int,
+}
+
+// a problem from the last week, with how often it happened
+export struct ProblemRow {
+    kind: int,
+    title: string,
+    detail: string,
+    when: string,
+    count: int,
+}
+
+// how many problems of one kind, for the filter chips
+export struct ProblemKind {
+    kind: int,
+    label: string,
+    count: int,
+}
+
+export struct HeatRow {
+    name: string,
+    color: color,
+    cells: [float],
+}
+
+export struct MemSeg {
+    label: string,
+    value: string,
+    frac: float,
+    color: color,
+    tip: string,
+}
+
+export struct Insight {
+    text: string,
+    tint: color,
+}
+
+export struct Stat {
+    label: string,
+    value: string,
+}
+
+export struct PowerPlan {
+    id: string,
+    name: string,
+    active: bool,
+}
+
+export struct BatteryCard {
+    name: string,
+    percent: float,
+    // "Charging", "On battery, 3 h 12 min left", ...
+    state: string,
+    charging: bool,
+    stats: [Stat],
+}
+
+
+// Everything Rust writes to or reads from the UI goes through this global.
+export global Live {
+    // charts: 0 CPU, 1 memory, 2 sidebar CPU, 3 sidebar memory, 4 process CPU, 5 process memory, 6 logical processors
+    in property <[image]> charts;
+    // value labels for each graph's top and middle grid lines
+    in property <[string]> axis-top;
+    in property <[string]> axis-mid;
+    callback chart-size(int, length, length);
+    in property <int> size-epoch;
+    // shared hover position: fraction of the chart width measured from the right edge, or -1
+    in-out property <float> hover: -1;
+    in-out property <int> page: 0;
+    in property <string> os;
+
+    in property <string> side-cpu;
+    in property <string> side-mem;
+
+    in property <string> cpu-name;
+    in property <string> cpu-meta;
+    in property <string> cpu-util;
+    in property <string> cpu-when;
+    in property <[float]> cores;
+    // the cores, split in two columns, and a line about them
+    in property <[CoreGroup]> core-groups-a;
+    in property <[CoreGroup]> core-groups-b;
+    in property <string> core-note;
+    // CPU page: the big graph shows each logical processor instead of the total
+    in-out property <bool> cpu-per-core: false;
+    in property <bool> glass;
+    in property <[Stat]> cpu-stats;
+    in property <[Stat]> cpu-figs;
+    in property <float> cpu-util-frac;
+    in property <string> cpu-speed;
+    // the CPU's temperature ("52 °C"), what else the sensors read (chiplets, fans), and the state:
+    // 0 read, 1 driver missing, 2 needs administrator, 3 nothing to read, 4 installing the driver
+    in property <string> cpu-temp;
+    in property <string> cpu-sensors;
+    in property <int> cpu-temp-state: 3;
+    callback sensors-enable();
+
+    in property <string> mem-meta;
+    in property <string> mem-used;
+    in property <string> mem-avail;
+    in property <string> mem-commit;
+    in property <string> mem-commit-note;
+    in property <string> mem-when;
+    in property <float> mem-used-frac;
+    in property <float> mem-cached-frac;
+    in property <string> mem-cached;
+    in property <string> mem-free;
+    in property <[Stat]> mem-stats;
+    in property <[Stat]> mem-figs;
+    in property <[MemSeg]> mem-comp;
+    in property <string> mem-total;
+
+    in property <[ProcRow]> procs;
+    in property <string> proc-summary;
+    in property <string> tot-cpu;
+    in property <string> tot-mem;
+    in property <string> tot-disk;
+    in property <string> tot-gpu;
+    callback toggle-group(string);
+    // the process menu: what was right-clicked, and what it offers
+    in-out property <string> menu-key;
+    in-out property <int> menu-pid: -1;
+    // where the process menu opens (window coordinates), and a count the window watches to show it
+    in-out property <length> menu-at-x;
+    in-out property <length> menu-at-y;
+    in-out property <int> menu-shown;
+    // opens the process menu at a point; call menu-open first
+    public function show-menu-at(x: length, y: length) {
+        self.menu-at-x = x;
+        self.menu-at-y = y;
+        self.menu-shown += 1;
+    }
+    in-out property <bool> menu-app;
+    in-out property <bool> menu-group;
+    in-out property <bool> menu-suspended;
+    // a part of the Windows desktop (Explorer and the like): offered Restart instead of End
+    in-out property <bool> menu-restart;
+    callback menu-open(string, int);
+    callback proc-menu(string);
+    in-out property <int> sort-col: 2;
+    in-out property <bool> sort-desc: true;
+    in-out property <int> selected-pid: -1;
+    // the process under the pointer; -2 over a section heading; -1 off the list (which then may re-sort)
+    in-out property <int> hover-pid: -1;
+    // the process table as a tree of who started whom, instead of grouped by program
+    in-out property <bool> proc-tree;
+    // the Power page
+    in property <[BatteryCard]> batteries;
+    in property <[PowerPlan]> power-plans;
+    in property <string> power-note;
+    in property <string> power-plan-note;
+    callback power-plan(string);
+    // the Recent problems page; problems-filter is a kind, or -1 for all
+    in property <[ProblemRow]> problems;
+    in property <[ProblemKind]> problem-kinds;
+    in property <string> problems-note;
+    in-out property <int> problems-filter: -1;
+    callback problems-refresh();
+    // the File in use page: the path, and what holds it open
+    in-out property <string> lock-path;
+    in property <string> lock-note;
+    in property <bool> lock-busy;
+    in property <[LockRow]> lockers;
+    callback lock-check(string);
+    callback sort(int);
+    callback query-changed(string);
+    callback select(int);
+    callback end-task(int);
+    callback restart-task(int);
+    callback suspend(int);
+    callback open-location(int);
+
+    in property <string> d-name;
+    in property <string> d-sub;
+    in property <string> d-cpu;
+    in property <string> d-mem;
+    in property <string> d-disk;
+    in property <string> d-gpu;
+    // the chart slot of the selected process's GPU graph
+    in property <int> proc-gpu-chart;
+    in property <bool> d-suspended;
+    in property <bool> d-restart;
+    in property <[Stat]> d-facts;
+
+    in property <string> toast;
+
+    // sidebar
+    in property <string> side-gpu;
+    in property <string> side-gpu-label: "GPU";
+    in property <bool> has-gpu;
+    in property <string> side-disk;
+    in property <string> side-net;
+    in property <bool> has-net;
+
+    // GPU and other accelerators
+    in property <[DevTab]> gpu-devs;
+    in-out property <int> gpu-sel: 0;
+    in property <string> gpu-name;
+    in property <string> gpu-meta;
+    in property <string> gpu-util;
+    in property <float> gpu-mem-frac;
+    in property <float> gpu-temp-frac;
+    in property <float> gpu-power-frac;
+    in property <bool> gpu-has-clock;
+    in property <string> gpu-clock;
+    in property <string> gpu-clock-note;
+    in property <float> gpu-clock-frac;
+    in property <[HeatRow]> gpu-heat;
+    in property <[MemSeg]> gpu-mem-split;
+    in property <string> gpu-mem-split-note;
+    in property <float> gpu-util-frac;
+    in property <string> gpu-busiest;
+    in property <[Stat]> gpu-util-stats;
+    in property <[EngineRow]> gpu-engines;
+    callback toggle-engine(int);
+    in property <string> gpu-mem-title;
+    in property <string> gpu-mem;
+    in property <string> gpu-mem-of;
+    in property <string> gpu-mem-note;
+    in property <bool> gpu-has-temp;
+    in property <string> gpu-temp;
+    in property <string> gpu-temp-note;
+    in property <bool> gpu-has-power;
+    in property <string> gpu-power;
+    in property <string> gpu-power-unit;
+    in property <string> gpu-power-note;
+    in property <[GpuProcRow]> gpu-procs;
+    in property <string> gpu-procs-note;
+
+    // disks
+    in property <[DevTab]> disk-devs;
+    in-out property <int> disk-sel: 0;
+    // false: every disk as a tile; true: the selected disk in detail
+    in-out property <bool> disk-detail;
+    in property <[DiskTile]> disk-tiles;
+    in property <[Stat]> disk-health;
+    in property <bool> disk-health-ok: true;
+    // the space scan of the selected disk's volume: 0 not run, 1 running, 2 done
+    in property <int> scan-state;
+    in property <string> scan-target;
+    in property <string> scan-note;
+    in property <[MemSeg]> scan-parts;
+    in property <[Stat]> scan-top;
+    callback scan-start();
+    callback scan-cancel();
+    callback disk-cleanup();
+    in property <string> disk-name;
+    in property <string> disk-meta;
+    in property <string> disk-read;
+    in property <string> disk-write;
+    in property <string> disk-active;
+    in property <string> disk-resp;
+    in property <[VolRow]> disk-vols;
+    in property <[Stat]> disk-stats;
+
+    // network
+    in property <[DevTab]> net-devs;
+    in-out property <int> net-sel: 0;
+    in property <string> net-name;
+    in property <string> net-meta;
+    in property <string> net-rx;
+    in property <string> net-tx;
+    in property <string> net-unit;
+    in property <[Stat]> net-stats;
+    in property <[Stat]> net-conn;
+    in property <[Stat]> net-addr;
+    in property <[Stat]> net-traffic;
+    // speed test: phase 0 idle, 1 latency, 2 download, 3 upload, 4 done, 5 failed
+    in property <int> sp-phase;
+    in property <float> sp-progress;
+    in property <string> sp-down: "–";
+    in property <string> sp-up: "–";
+    in property <string> sp-down-unit: "Mbps";
+    in property <string> sp-up-unit: "Mbps";
+    in property <string> sp-latency: "–";
+    in property <string> sp-jitter: "–";
+    in property <string> sp-note: "Measures latency, then download and upload speed for about 20 seconds. Uses up to 1.8 GB of data on a fast connection.";
+    callback speed-start();
+    in property <[ConnRow]> conns;
+    in-out property <int> conn-mode: 0;
+    in property <string> conn-note;
+    callback conn-query(string);
+
+    // startup apps and services
+    in property <[StartupRow]> startup;
+    in property <string> startup-note;
+    in property <string> startup-all;
+    in property <string> startup-on;
+    in property <string> startup-off;
+    // 0 all, 1 enabled, 2 disabled
+    in-out property <int> startup-filter;
+    // 0 all, 1 running, 2 stopped, 3 automatic, 4 disabled
+    in-out property <int> svc-filter;
+    in property <string> svc-all;
+    in property <string> svc-running;
+    in property <string> svc-stopped;
+    in property <string> svc-auto;
+    in property <string> svc-disabled;
+    in property <string> svc-d-display;
+    in property <string> svc-d-desc;
+    in property <string> svc-d-state;
+    in property <string> svc-d-start;
+    in property <bool> svc-d-running;
+    callback filters-changed();
+    callback set-startup(int, bool);
+    callback startup-location(int);
+    in property <[ServiceRow]> services;
+    in property <string> services-note;
+    in-out property <string> svc-sel;
+    callback svc-query(string);
+    callback svc-action(string, int);
+
+    // overview
+    in property <string> ov-meta;
+    in property <string> ov-headline: "Overview";
+    in property <float> ov-cpu-frac;
+    in property <float> ov-mem-frac;
+    in property <float> ov-gpu-frac: -1;
+    in property <float> ov-disk-frac: -1;
+    in property <[Insight]> ov-insights;
+    in property <string> ov-cpu;
+    in property <string> ov-cpu-sub;
+    in property <string> ov-mem;
+    in property <string> ov-mem-sub;
+    in property <string> ov-gpu-sub;
+    in property <string> ov-disk-sub;
+    in property <string> ov-net-sub;
+    in property <[TopRow]> ov-top-cpu;
+    in property <[TopRow]> ov-top-mem;
+    in property <[Stat]> ov-sys;
+
+    // settings
+    in property <[ThemeCard]> themes;
+    in-out property <int> s-theme;
+    in-out property <bool> s-glass;
+    // Nyx draws the title bar (Windows); the maximize button's state comes from the window procedure
+    in property <bool> custom-title;
+    in property <bool> max-hover;
+    in property <bool> max-pressed;
+    in property <bool> maximized;
+    callback win-minimize();
+    callback win-close();
+    in-out property <int> s-glass-opacity: 40;
+    in-out property <int> s-glass-blur: 2;
+    in-out property <bool> s-smooth: true;
+    in-out property <int> s-start-page;
+    in-out property <bool> s-on-top;
+    in-out property <bool> s-autostart;
+    // "Run as administrator without asking", through a scheduled task
+    in-out property <bool> s-run-admin;
+    in-out property <bool> s-auto-update: true;
+    // the processes' network use is measured (on Windows only when Nyx runs as administrator)
+    in property <bool> net-known;
+    in property <string> tot-net;
+    in property <string> tot-net-label: "Network Mbps";
+    callback set-run-admin(bool);
+    callback restart-admin();
+    // the one-time offer to set that up, for copies installed before Nyx could
+    in-out property <bool> admin-offer;
+    callback admin-offer-answer(bool);
+    in-out property <bool> s-auto-clean;
+    in-out property <int> s-clean-at: 80;
+    in-out property <int> s-clean-every: 15;
+    in-out property <bool> s-ws: true;
+    in-out property <bool> s-fc: true;
+    in-out property <bool> s-sb: true;
+    in-out property <bool> s-lsb;
+    in-out property <bool> s-mod;
+    callback settings-changed();
+    callback set-autostart(bool);
+
+    // memory cleaner
+    in property <bool> elevated;
+    in property <bool> cleaning;
+    in property <string> clean-note;
+    callback clean-now();
+    // the cleaner's options, shown over the Memory page
+    in-out property <bool> cleaner-options;
+    // settings: the section shown, and what Nyx itself is using
+    in-out property <int> s-section;
+    in property <string> self-mem;
+    in property <string> self-cpu;
+    in property <string> version;
+    // updates: phase 0 idle, 1 checking, 2 up to date, 3 available, 4 downloading, 5 ready to restart, 6 failed
+    in property <int> upd-phase;
+    in property <string> upd-note: "Nyx checks for a new version when it starts.";
+    callback upd-check();
+    callback upd-install();
+    callback upd-restart();
+}

@@ -1,0 +1,6 @@
+/target
+/design/shots
+node_modules
+*.log
+.env.*
+*.key

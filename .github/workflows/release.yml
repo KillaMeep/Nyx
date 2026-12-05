@@ -1,0 +1,107 @@
+# Builds a release when a version tag (v1.2.3) is pushed: the Windows exe and installer, and the Linux
+# binary. Once the project is set up with SignPath, the Windows files are signed before they are
+# published. The result is a draft release, published by hand after a look.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        run: cargo build --release --locked -p nyx
+
+      - name: Installer
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          mkdir -p out
+          cp target/release/nyx.exe "out/Nyx-$version-portable.exe"
+          export PATH="$PATH:/c/Program Files (x86)/NSIS"
+          command -v makensis >/dev/null || choco install nsis -y --no-progress
+          makensis -V2 -DVERSION="$version" -DEXE='..\target\release\nyx.exe' -DOUT="..\\out\\NyxSetup-$version.exe" installer/nyx.nsi
+
+      - uses: actions/upload-artifact@v4
+        id: unsigned
+        with:
+          name: windows-unsigned
+          path: out/*
+
+      # Runs only once the SignPath organization is configured for this repository.
+      - name: Sign
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: nyx
+          signing-policy-slug: release-signing
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed
+
+      - name: Pick the files to publish
+        run: |
+          mkdir -p publish
+          if [ -d signed ]; then cp signed/* publish/; else cp out/* publish/; fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: publish/*
+
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libfontconfig1-dev libfreetype-dev libxkbcommon-dev libwayland-dev
+
+      - name: Build
+        run: |
+          cargo build --release --locked -p nyx
+          mkdir -p out
+          cp target/release/nyx "out/nyx-${GITHUB_REF_NAME#v}-linux-x86_64"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: out/*
+
+  release:
+    needs: [windows, linux]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows
+          path: dist
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux
+          path: dist
+
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          sha256sum * > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --title "Nyx ${GITHUB_REF_NAME#v}" --generate-notes *

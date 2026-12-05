@@ -1,0 +1,433 @@
+import { ListView } from "std-widgets.slint";
+import { Theme, Live, VolRow, ConnRow, DiskTile } from "theme.slint";
+import { Meter, StackBar } from "kit.slint";
+import { Card, ChartView, PageHead, DevTabs, CardTitle, Axis, Badge, Th, StatList, Figure, SearchBox, SegBar, Btn, Unit } from "parts.slint";
+import { Stat } from "theme.slint";
+
+component Key inherits HorizontalLayout {
+    in property <string> text;
+    in property <color> color;
+    horizontal-stretch: 0;
+    spacing: 7px;
+    VerticalLayout { alignment: center; Rectangle { width: 9px; height: 9px; border-radius: 3px; background: root.color; } }
+    Text { text: root.text; font-size: 12.5px; color: Theme.t2; vertical-alignment: center; }
+}
+
+component Vol inherits VerticalLayout {
+    in property <VolRow> v;
+    vertical-stretch: 0;
+    spacing: 6px;
+    padding-bottom: 10px;
+    HorizontalLayout {
+        Text { text: root.v.name; font-size: 13.5px; color: Theme.t1; horizontal-stretch: 1; overflow: elide; }
+        Text { text: root.v.detail; font-size: 12.5px; color: Theme.t3; }
+    }
+    Rectangle {
+        height: 8px;
+        border-radius: 4px;
+        background: Theme.stroke2;
+        clip: true;
+        Rectangle {
+            x: 0;
+            width: parent.width * root.v.frac;
+            animate width { duration: 480ms; easing: cubic-bezier(0.4, 0, 0.2, 1); }
+            background: root.v.frac > 0.9 ? Theme.danger : Theme.c-disk;
+        }
+    }
+}
+
+component TileFig inherits VerticalLayout {
+    in property <string> label;
+    in property <string> value;
+    in property <color> tint;
+    horizontal-stretch: 1;
+    min-width: 0;
+    Text { text: root.value; font-family: Theme.condensed; font-weight: 600; font-size: 20px; color: root.tint; }
+    Text { text: root.label; font-size: 11.5px; color: Theme.t3; }
+}
+
+// One disk in the mosaic: its graph, the live figures, how full it is and its health. Click for detail.
+component DiskTileView inherits Rectangle {
+    in property <DiskTile> t;
+    in property <int> index;
+    background: ta.has-hover ? Theme.card2 : (Live.glass ? Theme.card.with-alpha(min(1, Theme.glass-alpha + 0.2)) : Theme.card);
+    border-radius: Theme.r-card;
+    border-width: 1px;
+    border-color: ta.has-hover ? Theme.stroke2 : Theme.stroke;
+    animate background { duration: 150ms; }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            Live.disk-sel = root.index;
+            Live.disk-detail = true;
+        }
+    }
+    VerticalLayout {
+        padding: 18px;
+        padding-top: 14px;
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 10px;
+            Text { text: root.t.name; font-size: 15px; font-weight: 600; color: Theme.t1; overflow: elide; horizontal-stretch: 1; vertical-alignment: center; }
+            Rectangle {
+                width: kind.preferred-width + 16px;
+                height: 22px;
+                border-radius: 11px;
+                background: Theme.c-disk.with-alpha(0.14);
+                kind := Text { text: root.t.kind; font-size: 11.5px; color: Theme.c-disk; }
+            }
+        }
+        Text { text: root.t.model; font-size: 12px; color: Theme.t3; overflow: elide; }
+        ChartView { id: 22 + root.index; vertical-stretch: 1; min-height: 60px; hoverable: false; labeled: false; }
+        HorizontalLayout {
+            spacing: 16px;
+            TileFig { label: "Read"; value: root.t.read; tint: Theme.c-disk; }
+            TileFig { label: "Write"; value: root.t.write; tint: Theme.c-disk2; }
+            TileFig { label: "Active"; value: root.t.active; tint: Theme.t1; }
+        }
+        Meter { value: root.t.used-frac; tint: root.t.used-frac > 0.9 ? Theme.danger : Theme.c-disk; order: root.index; height: 6px; }
+        HorizontalLayout {
+            Text { text: root.t.used-text; font-size: 12px; color: Theme.t2; horizontal-stretch: 1; overflow: elide; }
+            Text { text: root.t.health; font-size: 12px; color: root.t.health-ok ? Theme.t2 : Theme.warn; }
+        }
+    }
+}
+
+
+// every disk as a tile, two or three to a row
+component DiskMosaic inherits Flickable {
+    property <int> n: Live.disk-tiles.length;
+    property <int> cols: self.n <= 1 ? 1 : self.n <= 4 ? 2 : 3;
+    property <int> rows: Math.ceil(self.n / max(1, self.cols));
+    property <length> gap: 12px;
+    property <length> tile-w: (self.width - (self.cols - 1) * self.gap) / max(1, self.cols);
+    // fill the page when the tiles fit, scroll when they do not
+    property <length> tile-h: max(250px, (self.height - (self.rows - 1) * self.gap) / max(1, self.rows));
+    content-height: self.rows * self.tile-h + (self.rows - 1) * self.gap;
+    for t[i] in Live.disk-tiles: DiskTileView {
+        t: t;
+        index: i;
+        x: Math.mod(i, root.cols) * (root.tile-w + root.gap);
+        y: Math.floor(i / root.cols) * (root.tile-h + root.gap);
+        width: root.tile-w;
+        height: root.tile-h;
+    }
+}
+
+component DiskDetail inherits VerticalLayout {
+    PageHead {
+        title: Live.disk-name;
+        meta: Live.disk-meta;
+        VerticalLayout {
+            alignment: center;
+            HorizontalLayout {
+                spacing: 10px;
+                Btn { text: "All disks"; has-icon: false; clicked => { Live.disk-detail = false; } }
+                DevTabs { tabs: Live.disk-devs; current <=> Live.disk-sel; tint: Theme.c-disk; }
+            }
+        }
+    }
+    VerticalLayout {
+        padding-left: 32px;
+        padding-right: 32px;
+        padding-bottom: 24px;
+        spacing: 12px;
+        vertical-stretch: 1;
+        Card {
+            vertical-stretch: 1;
+            min-height: 260px;
+            VerticalLayout {
+                padding: 20px;
+                padding-top: 16px;
+                padding-bottom: 10px;
+                spacing: 8px;
+                HorizontalLayout {
+                    CardTitle { title: "Throughput"; note: "last 60 seconds"; }
+                    Key { text: "Read"; color: Theme.c-disk; }
+                    Rectangle { width: 18px; }
+                    Key { text: "Write"; color: Theme.c-disk2; }
+                }
+                HorizontalLayout {
+                    spacing: 40px;
+                    alignment: start;
+                    Figure { value: Live.disk-read; unit: "MB/s"; label: "Read"; tint: Theme.c-disk; }
+                    Figure { value: Live.disk-write; unit: "MB/s"; label: "Write"; tint: Theme.c-disk2; }
+                    Figure { value: Live.disk-active; unit: "%"; label: "Active time"; }
+                    Figure { value: Live.disk-resp; unit: "ms"; label: "Average response"; }
+                }
+                ChartView { id: 14; vertical-stretch: 1; }
+                Axis { }
+            }
+        }
+        HorizontalLayout {
+            spacing: 12px;
+            height: 290px;
+            // what fills the disk, and a way to clear some of it
+            Card {
+                horizontal-stretch: 1;
+                VerticalLayout {
+                    padding: 20px;
+                    padding-top: 16px;
+                    spacing: 10px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        CardTitle { title: "What uses the space"; note: ""; }
+                        if Live.scan-state == 1: Btn { text: "Stop"; has-icon: false; clicked => { Live.scan-cancel(); } }
+                        if Live.scan-state != 1 && Live.scan-target != "": Btn { text: Live.scan-state == 2 ? "Scan again" : "Scan " + Live.scan-target; has-icon: false; primary: Live.scan-state == 0; clicked => { Live.scan-start(); } }
+                        if Live.scan-target != "": Btn { text: "Clean up"; icon: @image-url("../assets/icons/broom.svg"); clicked => { Live.disk-cleanup(); } }
+                    }
+                    for v in Live.disk-vols: Vol { v: v; }
+                    if Live.scan-state == 0: Text {
+                        text: Live.scan-target == "" ? "This disk has no volume with a drive letter to scan." : "Scan " + Live.scan-target + " to see how its space splits into games, apps, videos, images and more. It reads folder listings only, never the files, and takes a minute or two on a large disk. Clean up opens Windows Disk Cleanup for this drive.";
+                        font-size: 12.5px;
+                        color: Theme.t3;
+                        wrap: word-wrap;
+                    }
+                    if Live.scan-state != 0: Text { text: Live.scan-target + "  ·  " + Live.scan-note + (Live.scan-state == 2 ? "  ·  Games, apps and developer files are told apart by their folders" : ""); font-size: 12px; color: Theme.t3; overflow: elide; }
+                    if Live.scan-state != 0: StackBar { parts: Live.scan-parts; }
+                    if Live.scan-state == 2 && Live.scan-top.length > 0: HorizontalLayout {
+                        spacing: 6px;
+                        Text { text: "Largest folders"; font-size: 12px; color: Theme.t3; }
+                        for s in Live.scan-top: Text { text: "  " + s.label + " " + s.value; font-size: 12px; color: Theme.t2; overflow: elide; }
+                    }
+                    Rectangle { vertical-stretch: 1; }
+                }
+            }
+            Card {
+                width: 360px;
+                VerticalLayout {
+                    padding: 20px;
+                    padding-top: 16px;
+                    spacing: 8px;
+                    CardTitle { title: "Health"; note: "as the drive reports it"; }
+                    StatList { items: Live.disk-health; }
+                    Rectangle { vertical-stretch: 1; }
+                }
+            }
+        }
+    }
+}
+
+export component DiskPage inherits VerticalLayout {
+    if !Live.disk-detail: PageHead {
+        title: "Disks";
+        meta: Live.disk-tiles.length + (Live.disk-tiles.length == 1 ? " disk" : " disks") + " · click one for details";
+    }
+    if !Live.disk-detail: VerticalLayout {
+        padding-left: 32px;
+        padding-right: 32px;
+        padding-bottom: 24px;
+        vertical-stretch: 1;
+        DiskMosaic { vertical-stretch: 1; }
+    }
+    if Live.disk-detail: DiskDetail { vertical-stretch: 1; }
+}
+
+component ConnView inherits Rectangle {
+    in property <ConnRow> r;
+    height: 30px;
+    background: ta.has-hover ? Theme.hover : transparent;
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { if (root.r.pid > 0) { Live.page = 0; Live.select(root.r.pid); } }
+        pointer-event(e) => {
+            if (root.r.pid > 0 && e.kind == PointerEventKind.down && e.button == PointerEventButton.right) {
+                Live.menu-open("", root.r.pid);
+                Live.show-menu-at(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 10px;
+        VerticalLayout { alignment: center; Badge { letter: root.r.initial; tint: root.r.tint; } }
+        Text { horizontal-stretch: 1; min-width: 0; preferred-width: 0; text: root.r.name; font-size: 13.5px; color: Theme.t1; vertical-alignment: center; overflow: elide; }
+        Text { width: 56px; text: root.r.pid-text; font-size: 12.5px; color: Theme.t3; vertical-alignment: center; }
+        Text { width: 50px; text: root.r.proto; font-size: 13px; color: Theme.t2; vertical-alignment: center; }
+        Text { width: 210px; text: root.r.local; font-size: 13px; color: Theme.t1; vertical-alignment: center; overflow: elide; }
+        Text { width: 230px; text: root.r.remote; font-size: 13px; color: Theme.t2; vertical-alignment: center; overflow: elide; }
+        Text { width: 90px; text: root.r.state; font-size: 13px; color: root.r.state == "Listening" ? Theme.accent : Theme.t2; vertical-alignment: center; }
+    }
+}
+
+component ModeTab inherits Rectangle {
+    in property <string> text;
+    in property <int> mode;
+    border-radius: 6px;
+    background: Live.conn-mode == root.mode ? Theme.raised : ta.has-hover ? Theme.hover : transparent;
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { Live.conn-mode = root.mode; }
+    }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        Text { text: root.text; font-size: 13px; color: Live.conn-mode == root.mode ? Theme.t1 : Theme.t2; vertical-alignment: center; }
+    }
+}
+
+// a titled column of label and value pairs, compact
+component Facts inherits VerticalLayout {
+    in property <string> title;
+    in property <[Stat]> items;
+    horizontal-stretch: 1;
+    spacing: 0;
+    Text { text: root.title; font-size: 12px; font-weight: 600; color: Theme.t2; height: 24px; vertical-alignment: top; }
+    for s in root.items: HorizontalLayout {
+        height: 26px;
+        spacing: 12px;
+        Text { text: s.label; color: Theme.t3; font-size: 12.5px; vertical-alignment: center; }
+        Text { text: s.value; color: Theme.t1; font-size: 12.5px; font-weight: 500; vertical-alignment: center; horizontal-alignment: right; horizontal-stretch: 1; min-width: 0; preferred-width: 0; overflow: elide; }
+    }
+    Rectangle { vertical-stretch: 1; }
+}
+
+// one result of the speed test: the live reading while its phase runs
+component SpeedFig inherits VerticalLayout {
+    in property <string> label;
+    in property <string> value;
+    in property <string> unit: "Mbps";
+    in property <color> tint;
+    in property <bool> active;
+    horizontal-stretch: 1;
+    spacing: 0;
+    HorizontalLayout {
+        spacing: 5px;
+        alignment: start;
+        Text { text: root.value; font-family: Theme.condensed; font-weight: 600; font-size: 34px; color: root.value == "–" ? Theme.t3 : root.tint; opacity: root.active ? 0.75 : 1; }
+        Unit { text: root.unit; size: 12px; beside: 34px; }
+    }
+    Text { text: root.label + (root.active ? "  · testing" : ""); font-size: 12px; color: root.active ? root.tint : Theme.t3; }
+}
+
+export component NetworkPage inherits VerticalLayout {
+    PageHead {
+        title: Live.net-name;
+        meta: Live.net-meta;
+        DevTabs { tabs: Live.net-devs; current <=> Live.net-sel; tint: Theme.c-net; value-width: 76px; }
+    }
+    VerticalLayout {
+        padding-left: 32px;
+        padding-right: 32px;
+        padding-bottom: 24px;
+        spacing: 12px;
+        vertical-stretch: 1;
+        HorizontalLayout {
+            spacing: 12px;
+            height: 272px;
+            Card {
+                horizontal-stretch: 1;
+                VerticalLayout {
+                    padding: 20px;
+                    padding-top: 16px;
+                    padding-bottom: 10px;
+                    spacing: 8px;
+                    HorizontalLayout {
+                        CardTitle { title: "Throughput"; note: "last 60 seconds"; }
+                        Key { text: "Receive"; color: Theme.c-net; }
+                        Rectangle { width: 18px; }
+                        Key { text: "Send"; color: Theme.c-net2; }
+                    }
+                    HorizontalLayout {
+                        spacing: 40px;
+                        alignment: start;
+                        Figure { value: Live.net-rx; unit: Live.net-unit; label: "Receive"; tint: Theme.c-net; size: 28px; }
+                        Figure { value: Live.net-tx; unit: Live.net-unit; label: "Send"; tint: Theme.c-net2; size: 28px; }
+                    }
+                    ChartView { id: 16; vertical-stretch: 1; }
+                    Axis { }
+                }
+            }
+            Card {
+                width: 360px;
+                VerticalLayout {
+                    padding: 20px;
+                    padding-top: 16px;
+                    spacing: 10px;
+                    HorizontalLayout {
+                        CardTitle { title: "Speed test"; note: "by Cloudflare"; }
+                    }
+                    HorizontalLayout {
+                        spacing: 12px;
+                        SpeedFig { label: "Download"; value: Live.sp-down; unit: Live.sp-down-unit; tint: Theme.c-net; active: Live.sp-phase == 2; }
+                        SpeedFig { label: "Upload"; value: Live.sp-up; unit: Live.sp-up-unit; tint: Theme.c-net2; active: Live.sp-phase == 3; }
+                    }
+                    SegBar { value: Live.sp-progress; tint: Live.sp-phase == 3 ? Theme.c-net2 : Theme.c-net; cells: 30; }
+                    HorizontalLayout {
+                        spacing: 18px;
+                        Text { text: "Latency  " + Live.sp-latency; font-size: 12.5px; color: Theme.t2; }
+                        Text { text: "Jitter  " + Live.sp-jitter; font-size: 12.5px; color: Theme.t2; }
+                    }
+                    Text { text: Live.sp-note; font-size: 12px; color: Live.sp-phase == 5 ? Theme.danger : Theme.t3; wrap: word-wrap; vertical-stretch: 1; }
+                    Btn {
+                        text: Live.sp-phase >= 1 && Live.sp-phase <= 3 ? "Testing…" : Live.sp-phase == 4 ? "Run again" : "Run speed test";
+                        has-icon: false;
+                        primary: Live.sp-phase == 0 || Live.sp-phase >= 4;
+                        enabled: Live.sp-phase == 0 || Live.sp-phase >= 4;
+                        clicked => { Live.speed-start(); }
+                    }
+                }
+            }
+        }
+        Card {
+            height: 196px;
+            HorizontalLayout {
+                padding: 20px;
+                padding-top: 16px;
+                padding-bottom: 8px;
+                spacing: 36px;
+                Facts { title: "Connection"; items: Live.net-conn; }
+                Facts { title: "Addresses"; items: Live.net-addr; }
+                Facts { title: "Since startup"; items: Live.net-traffic; }
+            }
+        }
+        Card {
+            vertical-stretch: 1;
+            clip: true;
+            VerticalLayout {
+                HorizontalLayout {
+                    padding: 12px;
+                    padding-left: 16px;
+                    spacing: 12px;
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        CardTitle { title: "Ports and connections"; note: Live.conn-note; }
+                    }
+                    Rectangle {
+                        height: 34px;
+                        border-radius: Theme.r-ctl;
+                        background: Theme.card2;
+                        HorizontalLayout {
+                            padding: 3px;
+                            spacing: 2px;
+                            ModeTab { text: "Listening"; mode: 0; }
+                            ModeTab { text: "Connected"; mode: 1; }
+                            ModeTab { text: "All"; mode: 2; }
+                        }
+                    }
+                    SearchBox { placeholder: "Filter by process, port or address"; width: 280px; edited(t) => { Live.conn-query(t); } }
+                }
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    spacing: 10px;
+                    height: 22px;
+                    Rectangle { width: 20px; }
+                    Th { text: "Process"; horizontal-stretch: 1; min-width: 0; preferred-width: 0; }
+                    Th { text: "PID"; width: 56px; }
+                    Th { text: "Protocol"; width: 50px; }
+                    Th { text: "Local address"; width: 210px; }
+                    Th { text: "Remote address"; width: 230px; }
+                    Th { text: "State"; width: 90px; }
+                }
+                Rectangle { height: 1px; background: Theme.stroke; }
+                ListView {
+                    vertical-stretch: 1;
+                    for r in Live.conns: ConnView { r: r; }
+                }
+            }
+        }
+    }
+}

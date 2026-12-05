@@ -1,0 +1,289 @@
+import { ListView } from "std-widgets.slint";
+import { Theme, Live, StartupRow, ServiceRow } from "theme.slint";
+import { Card, PageHead, Badge, Th, Toggle, SearchBox, Btn } from "parts.slint";
+
+// a count that is also a filter
+component Chip inherits Rectangle {
+    in property <string> label;
+    in property <string> count;
+    in property <color> tint: Theme.t2;
+    in property <bool> active;
+    callback clicked;
+    height: 52px;
+    min-width: 128px;
+    border-radius: 10px;
+    background: root.active ? root.tint.with-alpha(0.1) : ta.has-hover ? Theme.hover : Theme.card;
+    border-width: 1px;
+    border-color: root.active ? root.tint.with-alpha(0.6) : Theme.stroke;
+    animate background, border-color { duration: 120ms; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 16px;
+        spacing: 10px;
+        VerticalLayout { alignment: center; Rectangle { width: 8px; height: 8px; border-radius: 4px; background: root.tint; } }
+        VerticalLayout {
+            alignment: center;
+            Text { text: root.count; font-family: Theme.condensed; font-weight: 600; font-size: 20px; color: Theme.t1; }
+            Text { text: root.label; font-size: 11.5px; color: Theme.t3; }
+        }
+    }
+}
+
+// One startup app as a card: who it is, where it starts from, and the switch.
+component StartupCard inherits Rectangle {
+    in property <StartupRow> r;
+    in property <int> index;
+    border-radius: Theme.r-card;
+    background: root.r.enabled ? Theme.card : Theme.bg;
+    border-width: 1px;
+    border-color: ta.has-hover ? Theme.stroke2 : Theme.stroke;
+    animate background, border-color { duration: 120ms; }
+    ta := TouchArea { }
+    VerticalLayout {
+        padding: 16px;
+        padding-bottom: 12px;
+        spacing: 10px;
+        HorizontalLayout {
+            spacing: 12px;
+            Rectangle {
+                width: 40px;
+                height: 40px;
+                border-radius: 10px;
+                background: root.r.has-icon ? Theme.raised.with-alpha(root.r.enabled ? 1 : 0.5) : root.r.tint.with-alpha(root.r.enabled ? 0.9 : 0.35);
+                if root.r.has-icon: Image { width: 28px; height: 28px; source: root.r.icon; opacity: root.r.enabled ? 1 : 0.45; }
+                if !root.r.has-icon: Text { text: root.r.initial; font-size: 17px; font-weight: 600; color: #11131a; }
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 2px;
+                horizontal-stretch: 1;
+                Text { text: root.r.name; font-size: 14px; font-weight: 600; color: root.r.enabled ? Theme.t1 : Theme.t2; overflow: elide; }
+                Text { text: root.r.source; font-size: 11.5px; color: Theme.t3; overflow: elide; }
+            }
+            VerticalLayout { alignment: start; Toggle { on: root.r.enabled; toggled(v) => { Live.set-startup(root.index, v); } } }
+        }
+        Text { text: root.r.command; font-size: 11.5px; color: Theme.t3; overflow: elide; opacity: 0.85; }
+        HorizontalLayout {
+            spacing: 8px;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 7px;
+                    height: 7px;
+                    border-radius: 3.5px;
+                    background: root.r.enabled ? Theme.c-cpu : transparent;
+                    border-width: root.r.enabled ? 0 : 1.5px;
+                    border-color: Theme.t3;
+                }
+            }
+            Text {
+                text: root.r.enabled ? (Live.os == "Windows" ? "Starts with Windows" : "Starts when you sign in") : "Turned off";
+                font-size: 12px;
+                color: root.r.enabled ? Theme.c-cpu : Theme.t3;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            Rectangle {
+                width: loc-row.preferred-width + 16px;
+                height: 26px;
+                border-radius: 6px;
+                background: loc.has-hover ? Theme.raised : transparent;
+                loc-row := HorizontalLayout {
+                    padding-left: 8px;
+                    spacing: 6px;
+                    VerticalLayout { alignment: center; Image { width: 13px; height: 13px; source: @image-url("../assets/icons/folder-open.svg"); colorize: loc.has-hover ? Theme.t1 : Theme.t3; } }
+                    Text { text: "Open location"; font-size: 12px; color: loc.has-hover ? Theme.t1 : Theme.t3; vertical-alignment: center; }
+                }
+                loc := TouchArea { mouse-cursor: pointer; clicked => { Live.startup-location(root.index); } }
+            }
+        }
+    }
+}
+
+export component StartupPage inherits VerticalLayout {
+    PageHead { title: "Startup apps"; meta: Live.startup-note; }
+    VerticalLayout {
+        padding-left: 32px;
+        padding-right: 32px;
+        padding-bottom: 24px;
+        spacing: 14px;
+        vertical-stretch: 1;
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: start;
+            Chip { label: "All apps"; count: Live.startup-all; active: Live.startup-filter == 0; clicked => { Live.startup-filter = 0; Live.filters-changed(); } }
+            Chip { label: Live.os == "Windows" ? "Start with Windows" : "Start at sign-in"; count: Live.startup-on; tint: Theme.c-cpu; active: Live.startup-filter == 1; clicked => { Live.startup-filter = 1; Live.filters-changed(); } }
+            Chip { label: "Turned off"; count: Live.startup-off; tint: Theme.t3; active: Live.startup-filter == 2; clicked => { Live.startup-filter = 2; Live.filters-changed(); } }
+        }
+        grid := Flickable {
+            vertical-stretch: 1;
+            property <int> cols: max(1, floor((self.width + 12px) / 352px));
+            property <length> cw: (self.width - (self.cols - 1) * 12px) / self.cols;
+            content-height: ceil(Live.startup.length / self.cols) * 140px;
+            for r[i] in Live.startup: StartupCard {
+                x: mod(i, grid.cols) * (grid.cw + 12px);
+                y: floor(i / grid.cols) * 140px;
+                width: grid.cw;
+                height: 128px;
+                r: r;
+                index: i;
+            }
+        }
+    }
+}
+
+// what a start type looks like: automatic in blue, disabled in red, the rest plain
+component StartPill inherits Rectangle {
+    in property <string> start;
+    property <color> tint: (root.start == "Automatic" || root.start == "Boot" || root.start == "System" || root.start == "enabled") ? Theme.c-gpu
+        : (root.start == "Disabled" || root.start == "disabled" || root.start == "masked") ? Theme.danger : Theme.t3;
+    height: 22px;
+    width: 92px;
+    border-radius: 11px;
+    background: root.tint.with-alpha(0.1);
+    Text { text: root.start; font-size: 11.5px; color: root.tint == Theme.t3 ? Theme.t2 : root.tint; }
+}
+
+component ServiceView inherits Rectangle {
+    in property <ServiceRow> r;
+    property <bool> sel: Live.svc-sel == root.r.name;
+    height: 54px;
+    border-radius: 8px;
+    background: root.sel ? Theme.c-cpu.with-alpha(0.08) : ta.has-hover ? Theme.hover : transparent;
+    border-width: root.sel ? 1px : 0;
+    border-color: Theme.c-cpu.with-alpha(0.35);
+    ta := TouchArea { clicked => { Live.svc-sel = root.r.name; Live.filters-changed(); } }
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 14px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 22px;
+                height: 22px;
+                border-radius: 11px;
+                background: root.r.running ? Theme.c-cpu.with-alpha(0.14) : transparent;
+                Rectangle {
+                    width: 8px;
+                    height: 8px;
+                    border-radius: 4px;
+                    background: root.r.running ? Theme.c-cpu : transparent;
+                    border-width: root.r.running ? 0 : 1.5px;
+                    border-color: Theme.t3;
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+            min-width: 0;
+            preferred-width: 0;
+            HorizontalLayout {
+                spacing: 8px;
+                Text { text: root.r.display; font-size: 13.5px; font-weight: 500; color: root.r.running ? Theme.t1 : Theme.t2; overflow: elide; horizontal-stretch: 0; max-width: self.preferred-width; }
+                Text { text: root.r.name == root.r.display ? "" : root.r.name; font-size: 11.5px; color: Theme.t3; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0; preferred-width: 0; }
+            }
+            Text { text: root.r.description == "" ? "No description" : root.r.description; font-size: 12px; color: Theme.t3; overflow: elide; }
+        }
+        VerticalLayout { alignment: center; StartPill { start: root.r.start; } }
+    }
+}
+
+component ServiceDetail inherits Card {
+    width: 320px;
+    VerticalLayout {
+        padding: 20px;
+        padding-top: 16px;
+        spacing: 12px;
+        if Live.svc-sel == "": VerticalLayout {
+            vertical-stretch: 1;
+            alignment: center;
+            Text { text: "Select a service to see what it does and to start, stop or restart it."; font-size: 13px; color: Theme.t3; wrap: word-wrap; horizontal-alignment: center; }
+        }
+        if Live.svc-sel != "": VerticalLayout {
+            spacing: 12px;
+            vertical-stretch: 1;
+            VerticalLayout {
+                spacing: 2px;
+                Text { text: Live.svc-d-display; font-size: 16px; font-weight: 600; color: Theme.t1; wrap: word-wrap; }
+                Text { text: Live.svc-sel; font-size: 12.5px; color: Theme.t3; }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                Rectangle {
+                    height: 24px;
+                    border-radius: 6px;
+                    background: Live.svc-d-running ? Theme.c-cpu.with-alpha(0.12) : Theme.card2;
+                    HorizontalLayout {
+                        padding-left: 9px;
+                        padding-right: 9px;
+                        Text { text: Live.svc-d-state; font-size: 12px; color: Live.svc-d-running ? Theme.c-cpu : Theme.t2; vertical-alignment: center; }
+                    }
+                }
+                Rectangle {
+                    height: 24px;
+                    border-radius: 6px;
+                    background: Theme.card2;
+                    HorizontalLayout {
+                        padding-left: 9px;
+                        padding-right: 9px;
+                        Text { text: Live.svc-d-start; font-size: 12px; color: Theme.t2; vertical-alignment: center; }
+                    }
+                }
+            }
+            Text { text: Live.svc-d-desc; font-size: 12.5px; color: Theme.t2; wrap: word-wrap; vertical-stretch: 1; vertical-alignment: top; }
+            HorizontalLayout {
+                spacing: 8px;
+                Btn { text: "Start"; icon: @image-url("../assets/icons/play.svg"); enabled: !Live.svc-d-running; clicked => { Live.svc-action(Live.svc-sel, 0); } }
+                Btn { text: "Stop"; icon: @image-url("../assets/icons/pause.svg"); enabled: Live.svc-d-running; clicked => { Live.svc-action(Live.svc-sel, 1); } }
+            }
+            Btn { text: "Restart"; has-icon: false; enabled: Live.svc-d-running; clicked => { Live.svc-action(Live.svc-sel, 2); } }
+        }
+    }
+}
+
+export component ServicesPage inherits VerticalLayout {
+    PageHead {
+        title: "Services";
+        meta: Live.services-note;
+        SearchBox { placeholder: "Filter services"; edited(t) => { Live.svc-query(t); } }
+    }
+    VerticalLayout {
+        padding-left: 32px;
+        padding-right: 32px;
+        padding-bottom: 24px;
+        spacing: 12px;
+        vertical-stretch: 1;
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: start;
+            Chip { label: "All services"; count: Live.svc-all; active: Live.svc-filter == 0; clicked => { Live.svc-filter = 0; Live.filters-changed(); } }
+            Chip { label: "Running"; count: Live.svc-running; tint: Theme.c-cpu; active: Live.svc-filter == 1; clicked => { Live.svc-filter = 1; Live.filters-changed(); } }
+            Chip { label: "Stopped"; count: Live.svc-stopped; tint: Theme.t3; active: Live.svc-filter == 2; clicked => { Live.svc-filter = 2; Live.filters-changed(); } }
+            Chip { label: "Start automatically"; count: Live.svc-auto; tint: Theme.c-gpu; active: Live.svc-filter == 3; clicked => { Live.svc-filter = 3; Live.filters-changed(); } }
+            Chip { label: "Disabled"; count: Live.svc-disabled; tint: Theme.danger; active: Live.svc-filter == 4; clicked => { Live.svc-filter = 4; Live.filters-changed(); } }
+        }
+        HorizontalLayout {
+            spacing: 12px;
+            vertical-stretch: 1;
+            Card {
+                horizontal-stretch: 1;
+                clip: true;
+                ListView {
+                    vertical-stretch: 1;
+                    for r in Live.services: VerticalLayout {
+                        padding-left: 6px;
+                        padding-right: 6px;
+                        padding-top: 2px;
+                        ServiceView { r: r; }
+                    }
+                }
+            }
+            ServiceDetail { }
+        }
+    }
+}

@@ -1,0 +1,243 @@
+// Data pieces shared by the pages: figure tiles, gauges, thin bars, heatmaps and stacked bars.
+// Each one grows in from zero when its page opens, and glides between readings after that.
+import { Theme, Live, MemSeg, HeatRow, Stat } from "theme.slint";
+import { Unit } from "parts.slint";
+
+// how long a bar or gauge takes to reach a new reading
+export global Motion {
+    out property <duration> grow: 520ms;
+    out property <duration> step: 60ms;
+    // a new reading arrives about every half second; gliding for most of that keeps bars moving
+    // continuously instead of jumping
+    out property <duration> glide: 480ms;
+}
+
+// A page as it opens: fades in and rises a few pixels. Off with Light motion.
+export component Enter inherits Rectangle {
+    property <float> shown: 0;
+    animate shown { duration: Live.s-smooth ? 200ms : 0ms; easing: cubic-bezier(0.2, 0, 0, 1); }
+    init => { root.shown = 1; }
+    Rectangle {
+        y: (1 - root.shown) * 8px;
+        width: parent.width;
+        height: parent.height;
+        opacity: root.shown;
+        @children
+    }
+}
+
+// A thin bar: a track and a filled part.
+export component Meter inherits Rectangle {
+    in property <float> value;
+    in property <color> tint: Theme.accent;
+    in property <int> order;
+    property <bool> ready;
+    property <bool> settled;
+    property <float> shown: root.ready ? max(0, min(1, root.value)) : 0;
+    animate shown { duration: root.settled ? Motion.glide : Motion.grow; delay: root.settled ? 0ms : Motion.step * root.order; easing: cubic-bezier(0.4, 0, 0.2, 1); }
+    Timer { interval: 16ms; running: !root.ready; triggered => { root.ready = true; } }
+    // after the first grow, later readings glide without the reveal delay
+    Timer { interval: 1500ms; running: root.ready && !root.settled; triggered => { root.settled = true; } }
+    height: 4px;
+    border-radius: self.height / 2;
+    background: Theme.stroke2;
+    Rectangle {
+        x: 0;
+        width: parent.width * root.shown;
+        border-radius: parent.border-radius;
+        background: root.tint;
+    }
+}
+
+// A 270-degree ring, open at the bottom.
+export component Gauge inherits Rectangle {
+    in property <float> value;
+    // shown in the middle of the ring, with an optional unit after it
+    in property <string> text;
+    in property <string> unit;
+    in property <color> tint: Theme.accent;
+    in property <length> thickness: 7px;
+    in property <int> order;
+    property <bool> ready;
+    property <bool> settled;
+    property <float> shown: root.ready ? max(0, min(1, root.value)) : 0;
+    animate shown { duration: root.settled ? Motion.glide : Motion.grow; delay: root.settled ? 0ms : Motion.step * root.order; easing: cubic-bezier(0.4, 0, 0.2, 1); }
+    Timer { interval: 16ms; running: !root.ready; triggered => { root.ready = true; } }
+    Timer { interval: 1500ms; running: root.ready && !root.settled; triggered => { root.settled = true; } }
+    width: 64px;
+    height: self.width;
+    // the ring in a 100 by 100 box, radius 42
+    property <float> end: 135 + 270 * max(0.004, root.shown);
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 100;
+        viewbox-height: 100;
+        stroke: Theme.stroke2;
+        stroke-width: root.thickness;
+        stroke-line-cap: round;
+        commands: "M 20.3 79.7 A 42 42 0 1 1 79.7 79.7";
+    }
+    if root.shown > 0.004: Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 100;
+        viewbox-height: 100;
+        stroke: root.tint;
+        stroke-width: root.thickness;
+        stroke-line-cap: round;
+        commands: "M 20.3 79.7 A 42 42 0 " + (root.end - 135 > 180 ? "1" : "0") + " 1 " + (50 + 42 * Math.cos(root.end * 1deg)) + " " + (50 + 42 * Math.sin(root.end * 1deg));
+    }
+    // the number sits a little above the middle, since the ring is open at the bottom
+    if root.text != "": HorizontalLayout {
+        y: root.height * 0.5 - self.preferred-height * 0.55;
+        x: (root.width - self.preferred-width) / 2;
+        spacing: 1px;
+        Text { text: root.text; font-family: Theme.condensed; font-weight: 600; font-size: root.width * 0.24; color: Theme.t1; }
+        if root.unit != "": VerticalLayout {
+            alignment: LayoutAlignment.end;
+            padding-bottom: (root.width * 0.24 - root.width * 0.12) * 0.295;
+            Text { text: root.unit; font-size: root.width * 0.12; color: Theme.t3; }
+        }
+    }
+}
+
+// One figure: label, the number, a line of context and a thin bar (or a gauge beside the number).
+export component Kpi inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    in property <string> unit;
+    in property <string> caption;
+    in property <float> frac;
+    in property <color> tint: Theme.accent;
+    in property <bool> gauge;
+    // with a gauge: short label and value rows beside the ring, in place of the caption
+    in property <[Stat]> details;
+    in property <int> order;
+    property <bool> ready;
+    Timer { interval: 16ms; running: !root.ready; triggered => { root.ready = true; } }
+    opacity: root.ready ? 1 : 0;
+    animate opacity { duration: 260ms; delay: Motion.step * root.order; easing: ease-out; }
+    background: Theme.card;
+    border-radius: Theme.r-card;
+    border-width: 1px;
+    border-color: Theme.stroke;
+    // a ring needs room beside its label, so its tile takes a larger share of the row
+    horizontal-stretch: root.gauge ? 1.6 : 1;
+    min-width: 0;
+    preferred-width: 0;
+    if !root.gauge: VerticalLayout {
+        padding: 16px;
+        padding-bottom: 14px;
+        spacing: 2px;
+        Text { text: root.label; font-size: 12.5px; color: Theme.t3; overflow: elide; }
+        HorizontalLayout {
+            spacing: 4px;
+            alignment: start;
+            Text { text: root.value; font-family: Theme.condensed; font-weight: 600; font-size: 30px; color: Theme.t1; }
+            Unit { text: root.unit; size: 13px; beside: 30px; }
+        }
+        Text { text: root.caption; font-size: 12px; color: Theme.t2; overflow: elide; }
+        Rectangle { vertical-stretch: 1; min-height: 8px; }
+        Meter { value: root.frac; tint: root.tint; order: root.order; }
+    }
+    // the ring on the left, the label and details beside it
+    if root.gauge: HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 16px;
+        spacing: 16px;
+        VerticalLayout {
+            alignment: center;
+            padding-top: 6px;
+            Gauge { value: root.frac; tint: root.tint; order: root.order; width: 104px; thickness: 7px; text: root.value; unit: root.unit; }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 0;
+            padding-top: 16px;
+            padding-bottom: 14px;
+            spacing: 5px;
+            Text { text: root.label; font-size: 12.5px; color: Theme.t3; overflow: elide; }
+            Rectangle { vertical-stretch: 1; }
+            for d in root.details: HorizontalLayout {
+                spacing: 8px;
+                Text { text: d.label; font-size: 12px; color: Theme.t3; overflow: elide; horizontal-stretch: 1; min-width: 0; }
+                Text { text: d.value; font-size: 12px; color: Theme.t1; overflow: elide; horizontal-alignment: right; max-width: 130px; }
+            }
+        }
+    }
+}
+
+// Rows of cells, one row per series, oldest cell on the left; brighter is busier.
+export component HeatMap inherits VerticalLayout {
+    in property <[HeatRow]> rows;
+    in property <int> cells: 30;
+    property <bool> ready;
+    property <bool> settled;
+    Timer { interval: 16ms; running: !root.ready; triggered => { root.ready = true; } }
+    Timer { interval: 1500ms; running: root.ready && !root.settled; triggered => { root.settled = true; } }
+    spacing: 4px;
+    for r[ri] in root.rows: HorizontalLayout {
+        spacing: 8px;
+        height: 14px;
+        Text { width: 92px; text: r.name; font-size: 11.5px; color: Theme.t2; overflow: elide; vertical-alignment: center; }
+        Rectangle {
+            horizontal-stretch: 1;
+            for v[i] in r.cells: Rectangle {
+                property <float> shown: root.ready ? v : 0;
+                animate shown { duration: root.settled ? 0ms : Motion.grow; delay: root.settled ? 0ms : 8ms * i + Motion.step * ri; easing: ease-out; }
+                x: i * parent.width / root.cells;
+                width: parent.width / root.cells - 2px;
+                height: parent.height;
+                border-radius: 2px;
+                background: v < 0.01 ? Theme.stroke : r.color.with-alpha(0.14 + 0.86 * min(1, self.shown));
+            }
+        }
+    }
+}
+
+// One bar split into parts, with a legend underneath.
+export component StackBar inherits VerticalLayout {
+    in property <[MemSeg]> parts;
+    property <bool> ready;
+    Timer { interval: 16ms; running: !root.ready; triggered => { root.ready = true; } }
+    spacing: 6px;
+    Rectangle {
+        height: 12px;
+        border-radius: 4px;
+        clip: true;
+        background: Theme.stroke;
+        property <float> grow: root.ready ? 1 : 0;
+        animate grow { duration: Motion.grow; easing: cubic-bezier(0.4, 0, 0.2, 1); }
+        for s[i] in root.parts: Rectangle {
+            property <float> before: i == 0 ? 0 : root.sum(i);
+            x: parent.width * self.before * parent.grow;
+            width: max(0px, parent.width * s.frac * parent.grow - 2px);
+            animate x, width { duration: Motion.glide; easing: cubic-bezier(0.4, 0, 0.2, 1); }
+            background: s.color;
+        }
+    }
+    // the legend in two columns
+    HorizontalLayout {
+        spacing: 18px;
+        for col in [0, 1]: VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 0;
+            preferred-width: 0;
+            alignment: start;
+            for s[i] in root.parts: HorizontalLayout {
+                visible: Math.mod(i, 2) == col;
+                height: self.visible ? 20px : 0px;
+                spacing: 7px;
+                VerticalLayout { alignment: center; Rectangle { width: 8px; height: 8px; border-radius: 2px; background: s.color; } }
+                Text { text: s.label; font-size: 12px; color: Theme.t2; overflow: elide; horizontal-stretch: 1; min-width: 0; preferred-width: 0; vertical-alignment: center; }
+                Text { text: s.value; font-size: 12px; color: Theme.t1; vertical-alignment: center; }
+            }
+        }
+    }
+    // the fraction taken by the parts before part n (up to eight parts)
+    pure function sum(n: int) -> float {
+        return (n > 0 ? root.parts[0].frac : 0) + (n > 1 ? root.parts[1].frac : 0) + (n > 2 ? root.parts[2].frac : 0) + (n > 3 ? root.parts[3].frac : 0)
+            + (n > 4 ? root.parts[4].frac : 0) + (n > 5 ? root.parts[5].frac : 0) + (n > 6 ? root.parts[6].frac : 0) + (n > 7 ? root.parts[7].frac : 0);
+    }
+}

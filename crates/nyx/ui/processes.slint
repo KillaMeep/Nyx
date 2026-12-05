@@ -1,0 +1,391 @@
+import { ListView } from "std-widgets.slint";
+import { Theme, Live, ProcRow } from "theme.slint";
+import { Card, Btn, ChartView, PageHead, StatList, Seg } from "parts.slint";
+
+// column widths, shared by the heading and the rows
+global Cols {
+    out property <length> status: 92px;
+    out property <length> pid: 64px;
+    out property <length> cpu: 76px;
+    out property <length> mem: 92px;
+    out property <length> disk: 88px;
+    out property <length> net: 96px;
+    out property <length> gpu: 70px;
+    out property <length> engine: 110px;
+    out property <length> threads: 72px;
+    out property <length> uptime: 92px;
+}
+
+component NumHead inherits Rectangle {
+    in property <string> total;
+    in property <string> label;
+    in property <int> sort-id: -1;
+    in property <color> tint: Theme.t1;
+    background: ta.has-hover && root.sort-id >= 0 ? Theme.hover : transparent;
+    ta := TouchArea {
+        mouse-cursor: root.sort-id >= 0 ? pointer : default;
+        clicked => { if (root.sort-id >= 0) { Live.sort(root.sort-id); } }
+    }
+    VerticalLayout {
+        padding-right: 12px;
+        alignment: end;
+        padding-bottom: 8px;
+        if root.total != "": Text {
+            text: root.total;
+            font-family: Theme.condensed;
+            font-weight: 600;
+            font-size: 19px;
+            color: root.tint;
+            horizontal-alignment: right;
+        }
+        Text {
+            text: root.label + (Live.sort-col == root.sort-id ? (Live.sort-desc ? "  ↓" : "  ↑") : "");
+            font-size: 12px;
+            color: Live.sort-col == root.sort-id ? Theme.t1 : Theme.t3;
+            horizontal-alignment: right;
+        }
+    }
+}
+
+// a number cell, tinted by how much of the resource the process uses
+component Cell inherits Rectangle {
+    in property <string> text;
+    in property <float> heat;
+    in property <color> tint;
+    in property <bool> dim;
+    background: root.tint.with-alpha(min(0.34, root.heat * 0.34));
+    animate background { duration: 300ms; easing: ease-out; }
+    Text {
+        x: 0;
+        width: parent.width - 12px;
+        text: root.text;
+        font-size: 13px;
+        color: root.dim ? Theme.t3 : Theme.t1;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+        height: parent.height;
+    }
+}
+
+component Row inherits Rectangle {
+    in property <ProcRow> data;
+    in property <bool> selected;
+    in property <bool> wide;
+    in property <bool> wider;
+    // room for the thread count and running time
+    in property <bool> more;
+    callback context(length, length);
+    height: root.data.kind == 0 ? 40px : 32px;
+    opacity: root.data.gone ? 0.45 : 1;
+    background: root.data.kind == 0 ? transparent : root.selected ? Theme.accent.with-alpha(0.1) : ta.has-hover ? Theme.hover : transparent;
+    ta := TouchArea {
+        clicked => {
+            if (root.data.kind == 0) { return; }
+            Live.select(root.data.pid);
+        }
+        double-clicked => { if (root.data.kind == 1 && root.data.count > 1) { Live.toggle-group(root.data.key); } }
+        pointer-event(e) => {
+            if (root.data.kind != 0 && e.kind == PointerEventKind.down && e.button == PointerEventButton.right) {
+                Live.select(root.data.pid);
+                Live.menu-open(root.data.key, root.data.pid);
+                root.context(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+        // headings count too, so moving across "Apps" or "Background processes" keeps the list still
+        changed has-hover => {
+            if (self.has-hover) {
+                Live.hover-pid = root.data.kind == 0 ? -2 : root.data.pid;
+            } else if (Live.hover-pid == (root.data.kind == 0 ? -2 : root.data.pid)) {
+                Live.hover-pid = -1;
+            }
+        }
+    }
+    if root.selected && root.data.kind != 0: Rectangle {
+        x: 0;
+        width: 3px;
+        height: parent.height - 12px;
+        y: 6px;
+        border-radius: 1.5px;
+        background: Theme.accent;
+    }
+    if root.data.kind == 0: Text {
+        x: 16px;
+        y: parent.height - self.height - 6px;
+        text: root.data.name;
+        font-size: 14px;
+        font-weight: 600;
+        color: Theme.t1;
+    }
+    if root.data.kind != 0: HorizontalLayout {
+        padding-left: (root.data.kind == 2 ? 44px : 8px) + root.data.depth * 18px;
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            // on wide screens the name stops growing and the location gets the rest
+            min-width: root.wider ? 340px : 0px;
+            max-width: root.wider ? 340px : 100000px;
+            spacing: 8px;
+            // the expander for groups; single processes keep the space so names line up
+            Rectangle {
+                width: root.data.kind == 2 ? 0 : 16px;
+                // drawn from the icon set: the font has no down-pointing caret
+                if root.data.count > 1: Image {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    width: 12px;
+                    height: 12px;
+                    source: root.data.expanded ? @image-url("../assets/icons/caret-down.svg") : @image-url("../assets/icons/caret-right.svg");
+                    colorize: arrow.has-hover ? Theme.t1 : Theme.t3;
+                }
+                arrow := TouchArea {
+                    enabled: root.data.count > 1;
+                    mouse-cursor: pointer;
+                    clicked => { Live.toggle-group(root.data.key); }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                if root.data.has-icon: Image { width: 20px; height: 20px; source: root.data.icon; image-rendering: smooth; }
+                if !root.data.has-icon: Rectangle {
+                    width: 20px;
+                    height: 20px;
+                    border-radius: 6px;
+                    background: root.data.tint;
+                    Text { text: root.data.initial; font-size: 11px; font-weight: 600; color: #11131a; }
+                }
+            }
+            Text {
+                // a group counts its processes; a tree branch counts the processes it started
+                text: root.data.name + (root.data.count > 1 ? "  (" + (Live.proc-tree ? root.data.count - 1 : root.data.count) + ")" : "");
+                color: Theme.t1;
+                font-size: 13.5px;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+                min-width: 0;
+                preferred-width: 0;
+            }
+        }
+        if root.wide: Text {
+            width: Cols.status;
+            text: root.data.status;
+            color: Theme.warn;
+            font-size: 12px;
+            vertical-alignment: center;
+        }
+        Text {
+            width: Cols.pid;
+            text: root.data.pid-text;
+            color: Theme.t3;
+            font-size: 12.5px;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+        if root.more: Text { width: Cols.threads; text: root.data.threads-text; color: Theme.t3; font-size: 12.5px; horizontal-alignment: right; vertical-alignment: center; }
+        if root.more: Text { width: Cols.uptime; text: root.data.uptime-text; color: Theme.t3; font-size: 12.5px; horizontal-alignment: right; vertical-alignment: center; }
+        Rectangle { width: 12px; }
+        Cell { width: Cols.cpu; text: root.data.cpu-text; heat: root.data.cpu; tint: Theme.c-cpu; }
+        Cell { width: Cols.mem; text: root.data.mem-text; heat: root.data.mem; tint: Theme.c-mem; }
+        Cell { width: Cols.disk; text: root.data.disk-text; heat: root.data.disk; tint: Theme.c-disk; dim: root.data.disk <= 0; }
+        Cell { width: Cols.net; text: Live.net-known ? root.data.net-text : ""; heat: root.data.net; tint: Theme.c-net; dim: root.data.net <= 0; }
+        Cell { width: Cols.gpu; text: root.data.gpu-text; heat: root.data.gpu; tint: Theme.c-gpu; dim: root.data.gpu <= 0; }
+        if root.wide: Text {
+            width: Cols.engine;
+            text: root.data.engine;
+            color: Theme.t2;
+            font-size: 12.5px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.wider: Text {
+            horizontal-stretch: 1;
+            min-width: 0;
+            preferred-width: 0;
+            text: root.data.path;
+            color: Theme.t3;
+            font-size: 12px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+component Detail inherits Card {
+    width: 300px;
+    VerticalLayout {
+        padding: 16px;
+        spacing: 12px;
+        HorizontalLayout {
+            spacing: 8px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                Text { text: Live.d-name; font-size: 16px; font-weight: 600; color: Theme.t1; overflow: elide; }
+                Text { text: Live.d-sub; font-size: 12.5px; color: Theme.t3; overflow: elide; }
+            }
+            Rectangle {
+                width: 28px;
+                height: 28px;
+                border-radius: 6px;
+                background: x-ta.has-hover ? Theme.hover : transparent;
+                Text { text: "✕"; color: Theme.t2; font-size: 13px; }
+                x-ta := TouchArea { clicked => { Live.selected-pid = -1; } }
+            }
+        }
+        // each figure above its own graph of the last minute
+        HorizontalLayout {
+            spacing: 12px;
+            for f in [
+                { v: Live.d-cpu, l: "CPU", c: Theme.c-cpu },
+                { v: Live.d-mem, l: "Memory", c: Theme.c-mem },
+                { v: Live.d-disk, l: "Disk", c: Theme.c-disk },
+                { v: Live.d-gpu, l: "GPU", c: Theme.c-gpu },
+            ]: VerticalLayout {
+                horizontal-stretch: 1;
+                min-width: 0;
+                Text { text: f.v; font-family: Theme.condensed; font-weight: 600; font-size: 19px; color: f.c; overflow: elide; }
+                Text { text: f.l; font-size: 12px; color: Theme.t3; }
+            }
+        }
+        ChartView { id: 4; height: 56px; }
+        ChartView { id: 5; height: 44px; }
+        ChartView { id: 6; height: 44px; }
+        ChartView { id: Live.proc-gpu-chart; height: 44px; }
+        HorizontalLayout {
+            spacing: 8px;
+            if Live.d-restart: Btn { text: "Restart"; icon: @image-url("../assets/icons/arrow-clockwise.svg"); clicked => { Live.restart-task(Live.selected-pid); } }
+            if !Live.d-restart: Btn { text: "End task"; icon: @image-url("../assets/icons/x-circle.svg"); clicked => { Live.end-task(Live.selected-pid); } }
+            Btn {
+                text: Live.d-suspended ? "Resume" : "Suspend";
+                icon: Live.d-suspended ? @image-url("../assets/icons/play.svg") : @image-url("../assets/icons/pause.svg");
+                clicked => { Live.suspend(Live.selected-pid); }
+            }
+        }
+        Btn { text: "Open file location"; icon: @image-url("../assets/icons/folder-open.svg"); clicked => { Live.open-location(Live.selected-pid); } }
+        Rectangle { height: 1px; background: Theme.stroke; }
+        StatList { items: Live.d-facts; }
+        Rectangle { vertical-stretch: 1; }
+    }
+}
+
+export component ProcessesPage inherits Rectangle {
+    VerticalLayout {
+        width: 100%;
+        height: 100%;
+        PageHead {
+            title: "Processes";
+            meta: Live.proc-summary;
+            VerticalLayout {
+                alignment: center;
+                Seg { options: ["Grouped", "Tree"]; current: Live.proc-tree ? 1 : 0; picked(i) => { Live.proc-tree = i == 1; } }
+            }
+            Rectangle {
+                width: 300px;
+                height: 34px;
+                border-radius: Theme.r-ctl;
+                background: Theme.card;
+                border-width: 1px;
+                border-color: q.has-focus ? Theme.accent.with-alpha(0.55) : Theme.stroke;
+                Image { x: 12px; width: 15px; height: 15px; source: @image-url("../assets/icons/magnifying-glass.svg"); colorize: Theme.t3; }
+                if q.text == "": Text { x: 36px; text: "Filter by name or PID"; color: Theme.t3; font-size: 13.5px; }
+                q := TextInput {
+                    x: 36px;
+                    width: parent.width - 48px;
+                    color: Theme.t1;
+                    font-size: 13.5px;
+                    vertical-alignment: center;
+                    single-line: true;
+                    edited => { Live.query-changed(self.text); }
+                }
+            }
+            Btn {
+                text: Live.d-restart && Live.selected-pid >= 0 ? "Restart" : "End task";
+                icon: Live.d-restart && Live.selected-pid >= 0 ? @image-url("../assets/icons/arrow-clockwise.svg") : @image-url("../assets/icons/x-circle.svg");
+                enabled: Live.selected-pid >= 0;
+                clicked => {
+                    if (Live.d-restart) { Live.restart-task(Live.selected-pid); } else { Live.end-task(Live.selected-pid); }
+                }
+            }
+        }
+        HorizontalLayout {
+            padding-left: 32px;
+            padding-right: 32px;
+            padding-bottom: 24px;
+            spacing: 12px;
+            vertical-stretch: 1;
+            table := Card {
+                horizontal-stretch: 1;
+                clip: true;
+                // from the page width, not the card's, so the layout does not depend on itself
+                property <bool> wide: root.width - 64px - (Live.selected-pid >= 0 ? 312px : 0) > 860px;
+                property <bool> more: root.width - 64px - (Live.selected-pid >= 0 ? 312px : 0) > 1000px;
+                property <bool> wider: root.width - 64px - (Live.selected-pid >= 0 ? 312px : 0) > 1180px;
+                VerticalLayout {
+                    HorizontalLayout {
+                        height: 56px;
+                        padding-left: 32px;
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            // rows start 8px in, headers 32px: end the name column at the same place
+                            min-width: table.wider ? 316px : 0px;
+                            max-width: table.wider ? 316px : 100000px;
+                            TouchArea { mouse-cursor: pointer; clicked => { Live.sort(0); } }
+                            Text {
+                                x: 0;
+                                y: parent.height - self.height - 8px;
+                                text: "Name" + (Live.sort-col == 0 ? (Live.sort-desc ? "  ↓" : "  ↑") : "");
+                                font-size: 12px;
+                                color: Live.sort-col == 0 ? Theme.t1 : Theme.t3;
+                            }
+                        }
+                        if table.wide: NumHead { width: Cols.status; label: "Status"; }
+                        NumHead { width: Cols.pid; label: "PID"; sort-id: 1; }
+                        if table.more: NumHead { width: Cols.threads; label: "Threads"; }
+                        if table.more: NumHead { width: Cols.uptime; label: "Running for"; }
+                        NumHead { width: Cols.cpu + 12px; total: Live.tot-cpu; label: "CPU"; sort-id: 2; tint: Theme.c-cpu; }
+                        NumHead { width: Cols.mem; total: Live.tot-mem; label: "Memory"; sort-id: 3; tint: Theme.c-mem; }
+                        NumHead { width: Cols.disk; total: Live.tot-disk; label: "Disk MB/s"; sort-id: 4; tint: Theme.c-disk; }
+                        if Live.net-known: NumHead { width: Cols.net; total: Live.tot-net; label: Live.tot-net-label; sort-id: 6; tint: Theme.c-net; }
+                        // Windows tells only administrators which program uses the network
+                        if !Live.net-known && Live.os != "Windows": NumHead { width: Cols.net; label: "Network"; }
+                        if !Live.net-known && Live.os == "Windows": Rectangle {
+                            width: Cols.net;
+                            background: admin-ta.has-hover ? Theme.hover : transparent;
+                            admin-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { if (Live.s-run-admin) { Live.restart-admin(); } else { Live.page = 9; Live.s-section = 1; } }
+                            }
+                            VerticalLayout {
+                                padding-right: 12px;
+                                padding-bottom: 8px;
+                                alignment: end;
+                                Text { text: Live.s-run-admin ? "Restart" : "Needs admin"; font-size: 12px; color: Theme.accent; horizontal-alignment: right; }
+                                Text { text: "Network"; font-size: 12px; color: Theme.t3; horizontal-alignment: right; }
+                            }
+                        }
+                        NumHead { width: Cols.gpu; total: Live.tot-gpu; label: "GPU"; sort-id: 5; tint: Theme.c-gpu; }
+                        if table.wide: Rectangle {
+                            width: Cols.engine;
+                            Text { x: 0; y: parent.height - self.height - 8px; text: "GPU engine"; font-size: 12px; color: Theme.t3; }
+                        }
+                        if table.wider: Rectangle {
+                            horizontal-stretch: 1;
+                            Text { x: 0; y: parent.height - self.height - 8px; text: "Location"; font-size: 12px; color: Theme.t3; }
+                        }
+                    }
+                    Rectangle { height: 1px; background: Theme.stroke; }
+                    ListView {
+                        vertical-stretch: 1;
+                        for r in Live.procs: Row {
+                            data: r;
+                            wide: table.wide;
+                            wider: table.wider;
+                            more: table.more;
+                            selected: r.kind != 0 && r.pid == Live.selected-pid;
+                            context(x, y) => { Live.show-menu-at(x, y); }
+                        }
+                    }
+                }
+            }
+            if Live.selected-pid >= 0: Detail { }
+        }
+    }
+}

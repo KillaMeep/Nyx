@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Nyx
+GenericName=Task Manager
+Comment=See and manage what your computer is doing
+Exec=nyx
+Icon=nyx
+Terminal=false
+Categories=System;Monitor;
+Keywords=task;process;monitor;cpu;memory;gpu;
+

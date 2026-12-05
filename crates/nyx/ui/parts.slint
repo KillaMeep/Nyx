@@ -1,0 +1,625 @@
+import { Theme, Live, Stat, DevTab } from "theme.slint";
+
+/// A unit beside a big number, sitting on the number's baseline. Slint aligns text boxes, not
+/// baselines, so the unit is lifted by the difference in the two fonts' descents (0.295 em).
+export component Unit inherits VerticalLayout {
+    in property <string> text;
+    in property <length> size: 13px;
+    in property <length> beside: 30px;
+    alignment: end;
+    padding-bottom: (root.beside - root.size) * 0.295;
+    Text { text: root.text; font-size: root.size; color: Theme.t3; }
+}
+
+export component ChartView inherits Rectangle {
+    in property <int> id;
+    in property <bool> hoverable: true;
+    Image {
+        width: 100%;
+        height: 100%;
+        source: Live.charts[root.id];
+        image-fit: fill;
+    }
+    // the scale, just under the top and middle grid lines (graphs leave 4px above their top line)
+    in property <bool> labeled: true;
+    property <string> top-label: root.labeled ? Live.axis-top[root.id] : "";
+    property <string> mid-label: root.labeled && root.height >= 120px ? Live.axis-mid[root.id] : "";
+    if root.top-label != "": Text { x: 2px; y: 7px; text: root.top-label; font-size: 11px; color: Theme.t3; }
+    if root.mid-label != "": Text { x: 2px; y: 4px + (root.height - 5px) * 0.5 + 3px; text: root.mid-label; font-size: 11px; color: Theme.t3; }
+    // Rust bumps size-epoch once its handlers exist, so charts created before that still report their size
+    property <int> epoch: Live.size-epoch;
+    changed epoch => { Live.chart-size(root.id, self.width, self.height); }
+    init => { Live.chart-size(root.id, self.width, self.height); }
+    changed width => { Live.chart-size(root.id, self.width, self.height); }
+    changed height => { Live.chart-size(root.id, self.width, self.height); }
+    if root.hoverable: TouchArea {
+        moved => { Live.hover = clamp(1 - self.mouse-x / self.width, 0, 1); }
+        changed has-hover => {
+            if (!self.has-hover) { Live.hover = -1; }
+        }
+    }
+}
+
+export component Card inherits Rectangle {
+    background: Live.glass ? Theme.card.with-alpha(min(1, Theme.glass-alpha + 0.2)) : Theme.card;
+    border-radius: Theme.r-card;
+    border-width: 1px;
+    border-color: Theme.stroke;
+}
+
+export component Btn inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> has-icon: true;
+    in property <bool> primary;
+    in property <bool> enabled: true;
+    callback clicked;
+    height: 34px;
+    border-radius: Theme.r-ctl;
+    background: root.primary ? Theme.accent : ta.has-hover ? Theme.raised : Theme.card2;
+    border-width: root.primary ? 0 : 1px;
+    border-color: Theme.stroke2;
+    opacity: root.enabled ? 1 : 0.4;
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 8px;
+        if root.has-icon: VerticalLayout {
+            alignment: center;
+            Image {
+                source: root.icon;
+                colorize: root.primary ? Theme.accent-ink : Theme.t1;
+                width: 15px;
+                height: 15px;
+            }
+        }
+        Text {
+            text: root.text;
+            color: root.primary ? Theme.accent-ink : Theme.t1;
+            font-size: 13.5px;
+            font-weight: root.primary ? 600 : 500;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component NavItem inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <string> value;
+    in property <bool> active;
+    in property <int> chart: -1;
+    // resource color; entries with a graph wear it on their icon, value and graph frame
+    in property <color> tint: Theme.accent;
+    callback clicked;
+    height: root.chart >= 0 ? 54px : 38px;
+    border-radius: Theme.r-ctl;
+    background: root.active ? Theme.card2 : ta.has-hover ? Theme.hover : transparent;
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    if root.active: Rectangle {
+        x: 0;
+        y: (root.height - self.height) / 2;
+        width: 3px;
+        height: root.height - 20px;
+        border-radius: 1.5px;
+        background: root.chart >= 0 ? root.tint : Theme.accent;
+    }
+    Image {
+        x: 12px;
+        y: root.chart >= 0 ? 10px : (root.height - 17px) / 2;
+        width: 17px;
+        height: 17px;
+        source: root.icon;
+        colorize: root.chart >= 0 ? root.tint : root.active ? Theme.accent : Theme.t2;
+    }
+    Text {
+        x: 40px;
+        y: root.chart >= 0 ? 8px : (root.height - self.height) / 2;
+        text: root.label;
+        color: root.active || ta.has-hover ? Theme.t1 : Theme.t2;
+        font-size: 14px;
+        font-weight: root.active ? 500 : 400;
+    }
+    if root.chart >= 0: Text {
+        x: 40px;
+        y: 28px;
+        text: root.value;
+        color: root.tint;
+        font-size: 12.5px;
+        font-weight: 500;
+    }
+    if root.chart >= 0: Rectangle {
+        x: root.width - self.width - 8px;
+        y: 8px;
+        width: 70px;
+        height: root.height - 16px;
+        border-radius: 6px;
+        border-width: 1px;
+        border-color: root.tint.with-alpha(root.active ? 0.85 : 0.45);
+        background: root.tint.with-alpha(0.06);
+        clip: true;
+        ChartView {
+            x: 1px;
+            y: 1px;
+            width: parent.width - 2px;
+            height: parent.height - 2px;
+            id: root.chart;
+            hoverable: false;
+        }
+    }
+}
+
+// Big number with a small unit, used for headline figures.
+export component Figure inherits VerticalLayout {
+    in property <string> value;
+    in property <string> unit;
+    in property <string> label;
+    in property <length> size: 34px;
+    in property <color> tint: Theme.t1;
+    // a fixed width keeps neighbors still while the number changes length
+    width: 132px;
+    spacing: 0;
+    HorizontalLayout {
+        spacing: 4px;
+        alignment: start;
+        Text {
+            text: root.value;
+            font-family: Theme.condensed;
+            font-weight: 600;
+            font-size: root.size;
+            color: root.tint;
+        }
+        if root.unit != "": Unit { text: root.unit; size: 13px; beside: root.size; }
+    }
+    Text {
+        text: root.label;
+        font-size: 12.5px;
+        color: Theme.t3;
+    }
+}
+
+export component StatList inherits VerticalLayout {
+    in property <[Stat]> items;
+    spacing: 0;
+    for s in root.items: HorizontalLayout {
+        height: 32px;
+        Text {
+            text: s.label;
+            color: Theme.t3;
+            font-size: 13px;
+            vertical-alignment: center;
+        }
+        Text {
+            text: s.value;
+            color: Theme.t1;
+            font-size: 13px;
+            font-weight: 500;
+            vertical-alignment: center;
+            horizontal-alignment: right;
+            horizontal-stretch: 1;
+            min-width: 0;
+            preferred-width: 0;
+            overflow: elide;
+        }
+    }
+}
+
+export component PageHead inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> meta;
+    vertical-stretch: 0;
+    height: 74px;
+    padding-left: 32px;
+    padding-right: 32px;
+    padding-top: 18px;
+    padding-bottom: 14px;
+    spacing: 18px;
+    Text {
+        text: root.title;
+        font-size: 30px;
+        font-weight: 600;
+        color: Theme.t1;
+        vertical-alignment: bottom;
+    }
+    Text {
+        text: root.meta;
+        font-size: 13px;
+        color: Theme.t3;
+        vertical-alignment: bottom;
+        overflow: elide;
+        horizontal-stretch: 1;
+    }
+    @children
+}
+
+/// Search field with an icon and placeholder.
+export component SearchBox inherits Rectangle {
+    in property <string> placeholder;
+    callback edited(string);
+    width: 260px;
+    height: 34px;
+    border-radius: Theme.r-ctl;
+    background: Theme.card;
+    border-width: 1px;
+    border-color: q.has-focus ? Theme.accent.with-alpha(0.55) : Theme.stroke;
+    Image {
+        x: 12px;
+        width: 15px;
+        height: 15px;
+        source: @image-url("../assets/icons/magnifying-glass.svg");
+        colorize: Theme.t3;
+    }
+    if q.text == "": Text {
+        x: 36px;
+        text: root.placeholder;
+        color: Theme.t3;
+        font-size: 13.5px;
+    }
+    q := TextInput {
+        x: 36px;
+        width: parent.width - 48px;
+        color: Theme.t1;
+        font-size: 13.5px;
+        vertical-alignment: center;
+        single-line: true;
+        edited => { root.edited(self.text); }
+    }
+}
+
+/// Segmented device switcher ("GPU 0 · RTX 5080  69%"); hidden when there is only one device.
+export component DevTabs inherits HorizontalLayout {
+    in property <[DevTab]> tabs;
+    in property <color> tint: Theme.accent;
+    in property <length> value-width: 34px;
+    in-out property <int> current;
+    spacing: 2px;
+    alignment: end;
+    if root.tabs.length > 1: Rectangle {
+        height: 36px;
+        border-radius: Theme.r-ctl;
+        background: Theme.card;
+        border-width: 1px;
+        border-color: Theme.stroke;
+        HorizontalLayout {
+            padding: 3px;
+            spacing: 2px;
+            for t[i] in root.tabs: Rectangle {
+                border-radius: 6px;
+                background: i == root.current ? Theme.raised : ta.has-hover ? Theme.hover : transparent;
+                ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.current = i; }
+                }
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    spacing: 8px;
+                    Text { text: t.label; font-size: 13px; color: i == root.current ? Theme.t1 : Theme.t2; vertical-alignment: center; }
+                    Text { width: root.value-width; horizontal-alignment: right; text: t.value; font-size: 12px; color: i == root.current ? root.tint : Theme.t3; vertical-alignment: center; }
+                }
+            }
+        }
+    }
+}
+
+/// On/off switch.
+export component Toggle inherits Rectangle {
+    in property <bool> on;
+    callback toggled(bool);
+    width: 38px;
+    height: 22px;
+    border-radius: 11px;
+    background: root.on ? Theme.accent : Theme.raised;
+    border-width: root.on ? 0 : 1px;
+    border-color: Theme.stroke2;
+    Rectangle {
+        x: root.on ? parent.width - self.width - 4px : 4px;
+        y: 4px;
+        width: 14px;
+        height: 14px;
+        border-radius: 7px;
+        background: root.on ? Theme.accent-ink : Theme.t2;
+        animate x { duration: 140ms; easing: ease-out; }
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.toggled(!root.on); }
+    }
+}
+
+// A horizontal slider, value 0 to 1. `moved` while dragging or on a click, `released` when let go.
+export component Slider inherits Rectangle {
+    in property <float> value;
+    callback moved(float);
+    callback released();
+    height: 22px;
+    property <float> v: max(0, min(1, root.value));
+    Rectangle {
+        y: (parent.height - self.height) / 2;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.stroke2;
+    }
+    Rectangle {
+        x: 0;
+        y: (parent.height - self.height) / 2;
+        width: parent.width * root.v;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.accent;
+    }
+    Rectangle {
+        x: (parent.width - self.width) * root.v;
+        y: (parent.height - self.height) / 2;
+        width: 16px;
+        height: 16px;
+        border-radius: 8px;
+        background: ta.pressed || ta.has-hover ? Theme.t1 : Theme.t2;
+        border-width: 3px;
+        border-color: Theme.accent;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down {
+                root.moved(max(0, min(1, self.mouse-x / self.width)));
+            }
+            if e.kind == PointerEventKind.up {
+                root.released();
+            }
+        }
+        moved => { root.moved(max(0, min(1, self.mouse-x / self.width))); }
+    }
+}
+
+// A caption button: 0 minimize, 1 maximize (clicked through Windows, which shows Snap Layouts, so
+// its hover and press come from Rust), 2 close. The glyphs are laid out in whole physical pixels,
+// so their one-pixel lines stay sharp at any display scale.
+component CaptionButton inherits Rectangle {
+    in property <int> kind;
+    callback clicked;
+    // the same rounding as titlebar.rs's hit test
+    width: round(46px / 1phx) * 1phx;
+    property <bool> hot: root.kind == 1 ? Live.max-hover : ta.has-hover;
+    property <bool> down: root.kind == 1 ? Live.max-pressed : ta.pressed;
+    property <color> ink: root.kind == 2 && root.hot ? white : Theme.t1;
+    // line weight and glyph size in whole physical pixels
+    property <length> line: max(1phx, round(1px / 1phx) * 1phx);
+    property <length> size: round(10px / 1phx) * 1phx;
+    property <length> gx: round((root.width - root.size) / 2 / 1phx) * 1phx;
+    property <length> gy: round((root.height - root.size) / 2 / 1phx) * 1phx;
+    background: root.kind == 2 && root.hot ? (root.down ? #b2261b : #c42b1c) : root.hot ? Theme.t1.with-alpha(root.down ? 0.06 : 0.09) : transparent;
+    if root.kind == 0: Rectangle {
+        x: root.gx;
+        y: root.gy + round(root.size / 2 / 1phx) * 1phx;
+        width: root.size;
+        height: root.line;
+        background: root.ink;
+    }
+    if root.kind == 1 && !Live.maximized: Rectangle {
+        x: root.gx;
+        y: root.gy;
+        width: root.size;
+        height: root.size;
+        border-width: root.line;
+        border-color: root.ink;
+    }
+    // restored: a smaller square with the top and right edges of another behind it
+    if root.kind == 1 && Live.maximized: Rectangle {
+        property <length> off: round(2px / 1phx) * 1phx;
+        x: root.gx;
+        y: root.gy;
+        width: root.size;
+        height: root.size;
+        Rectangle { x: 0; y: parent.off; width: parent.width - parent.off; height: parent.height - parent.off; border-width: root.line; border-color: root.ink; }
+        Rectangle { x: parent.off; y: 0; width: parent.width - parent.off; height: root.line; background: root.ink; }
+        Rectangle { x: parent.width - root.line; y: 0; width: root.line; height: parent.height - parent.off; background: root.ink; }
+    }
+    if root.kind == 2: Path {
+        x: root.gx;
+        y: root.gy;
+        width: root.size;
+        height: root.size;
+        viewbox-width: 10;
+        viewbox-height: 10;
+        stroke: root.ink;
+        stroke-width: root.line;
+        commands: "M 0 0 L 10 10 M 10 0 L 0 10";
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+// Nyx's own title bar on Windows, so the top of the window matches the rest of it. Dragging,
+// snapping and double-click to maximize are handled by Windows (see titlebar.rs).
+export component TitleBar inherits HorizontalLayout {
+    height: 32px;
+    padding-left: 12px;
+    spacing: 8px;
+    VerticalLayout {
+        alignment: center;
+        Image { width: 16px; height: 16px; source: @image-url("../assets/icons/nyx-256.png"); }
+    }
+    Text { text: "Nyx"; font-size: 12px; color: Theme.t2; vertical-alignment: center; horizontal-stretch: 1; }
+    CaptionButton { kind: 0; clicked => { Live.win-minimize(); } }
+    CaptionButton { kind: 1; }
+    CaptionButton { kind: 2; clicked => { Live.win-close(); } }
+}
+
+/// Column header text for simple tables.
+export component Th inherits Text {
+    font-size: 12px;
+    color: Theme.t3;
+    vertical-alignment: bottom;
+}
+
+/// Small rounded initial used to mark a process or app.
+export component Badge inherits Rectangle {
+    in property <string> letter;
+    in property <color> tint;
+    width: 20px;
+    height: 20px;
+    border-radius: 6px;
+    background: root.tint;
+    Text { text: root.letter; font-size: 11px; font-weight: 600; color: #11131a; }
+}
+
+/// Section title used inside cards.
+export component CardTitle inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> note;
+    spacing: 8px;
+    Text { text: root.title; font-size: 14px; font-weight: 600; color: Theme.t1; }
+    Text { text: root.note; font-size: 12.5px; color: Theme.t3; vertical-alignment: bottom; horizontal-stretch: 1; overflow: elide; }
+}
+
+export component Axis inherits HorizontalLayout {
+    in property <string> left: "60 seconds";
+    in property <string> mid: "30";
+    height: 16px;
+    Text { text: root.left; color: Theme.t3; font-size: 11.5px; horizontal-stretch: 1; }
+    Text { text: root.mid; color: Theme.t3; font-size: 11.5px; horizontal-stretch: 1; horizontal-alignment: center; }
+    Text { text: "Now"; color: Theme.t3; font-size: 11.5px; horizontal-stretch: 1; horizontal-alignment: right; }
+}
+/// A meter made of separate cells, filled from the left; reads at a glance and never jitters.
+export component SegBar inherits Rectangle {
+    in property <float> value; // 0..1
+    in property <color> tint: Theme.accent;
+    in property <int> cells: 40;
+    in property <length> gap: 3px;
+    property <length> cw: (self.width - (self.cells - 1) * self.gap) / self.cells;
+    property <float> shown: clamp(root.value, 0, 1);
+    animate shown { duration: 480ms; easing: cubic-bezier(0.4, 0, 0.2, 1); }
+    property <int> lit: Math.round(root.shown * root.cells);
+    height: 14px;
+    for i in root.cells: Rectangle {
+        x: i * (root.cw + root.gap);
+        width: root.cw;
+        height: root.height;
+        border-radius: 2px;
+        background: i < root.lit ? root.tint : root.tint.with-alpha(0.12);
+    }
+}
+
+/// A headline figure for a details grid: small label above, value below.
+export component Fig inherits VerticalLayout {
+    in property <string> label;
+    in property <string> value;
+    in property <color> tint: Theme.t1;
+    spacing: 2px;
+    Text { text: root.label; font-size: 12px; color: Theme.t3; overflow: elide; }
+    Text { text: root.value; font-size: 20px; font-family: Theme.condensed; font-weight: 600; color: root.tint; overflow: elide; }
+}
+
+/// Two-column list of facts, filled left column first.
+export component StatGrid inherits HorizontalLayout {
+    in property <[Stat]> items;
+    property <int> half: Math.ceil(root.items.length / 2);
+    spacing: 28px;
+    VerticalLayout {
+        horizontal-stretch: 1;
+        for s[i] in root.items: HorizontalLayout {
+            visible: i < root.half;
+            height: i < root.half ? 26px : 0px;
+            Text { text: s.label; color: Theme.t3; font-size: 12.5px; vertical-alignment: center; horizontal-stretch: 1; }
+            Text { text: s.value; color: Theme.t1; font-size: 12.5px; font-weight: 500; vertical-alignment: center; horizontal-alignment: right; }
+        }
+    }
+    VerticalLayout {
+        horizontal-stretch: 1;
+        for s[i] in root.items: HorizontalLayout {
+            visible: i >= root.half;
+            height: i >= root.half ? 26px : 0px;
+            Text { text: s.label; color: Theme.t3; font-size: 12.5px; vertical-alignment: center; horizontal-stretch: 1; }
+            Text { text: s.value; color: Theme.t1; font-size: 12.5px; font-weight: 500; vertical-alignment: center; horizontal-alignment: right; }
+        }
+    }
+}
+
+export component Seg inherits Rectangle {
+    in property <[string]> options;
+    in property <int> current;
+    callback picked(int);
+    height: 34px;
+    border-radius: Theme.r-ctl;
+    background: Theme.card2;
+    HorizontalLayout {
+        padding: 3px;
+        spacing: 2px;
+        for o[i] in root.options: Rectangle {
+            border-radius: 6px;
+            background: root.current == i ? Theme.raised : ta.has-hover ? Theme.hover : transparent;
+            ta := TouchArea { mouse-cursor: pointer; clicked => { root.picked(i); } }
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                Text { text: o; font-size: 13px; color: root.current == i ? Theme.t1 : Theme.t2; vertical-alignment: center; }
+            }
+        }
+    }
+}
+
+// label and explanation on the left, the control on the right
+export component Row inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> note;
+    in property <bool> admin;
+    min-height: 58px;
+    spacing: 16px;
+    VerticalLayout {
+        alignment: center;
+        horizontal-stretch: 1;
+        spacing: 2px;
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            Text { text: root.label; font-size: 14px; color: Theme.t1; }
+            if root.admin && !Live.elevated: Rectangle {
+                border-radius: 4px;
+                background: Theme.warn.with-alpha(0.12);
+                HorizontalLayout {
+                    padding-left: 6px;
+                    padding-right: 6px;
+                    Text { text: Live.os == "Windows" ? "needs administrator" : "needs root"; font-size: 11px; color: Theme.warn; vertical-alignment: center; }
+                }
+            }
+        }
+        if root.note != "": Text { text: root.note; font-size: 12.5px; color: Theme.t3; wrap: word-wrap; }
+    }
+    VerticalLayout {
+        alignment: center;
+        @children
+    }
+}
+
+export component Line inherits Rectangle {
+    height: 1px;
+    background: Theme.stroke;
+}
+
+export component Section inherits Card {
+    in property <string> title;
+    in property <string> note;
+    VerticalLayout {
+        padding: 20px;
+        padding-top: 16px;
+        padding-bottom: 8px;
+        spacing: 0;
+        HorizontalLayout {
+            padding-bottom: 6px;
+            spacing: 10px;
+            Text { text: root.title; font-size: 15px; font-weight: 600; color: Theme.t1; }
+            Text { text: root.note; font-size: 12.5px; color: Theme.t3; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+        }
+        @children
+    }
+}
+
+

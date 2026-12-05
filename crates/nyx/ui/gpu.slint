@@ -1,0 +1,206 @@
+import { ListView } from "std-widgets.slint";
+import { Theme, Live, EngineRow, GpuProcRow } from "theme.slint";
+import { Card, ChartView, PageHead, DevTabs, CardTitle, Axis, Badge, Th } from "parts.slint";
+import { Kpi, HeatMap, StackBar } from "kit.slint";
+
+component Engine inherits Rectangle {
+    in property <EngineRow> e;
+    in property <int> index;
+    height: 44px;
+    border-radius: 6px;
+    background: ta.has-hover ? Theme.hover : transparent;
+    opacity: root.e.shown ? 1 : 0.45;
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { Live.toggle-engine(root.index); }
+    }
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle { width: 9px; height: 9px; border-radius: 3px; background: root.e.active ? root.e.color : Theme.stroke2; }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text { text: root.e.name; font-size: 13.5px; color: root.e.active ? Theme.t1 : Theme.t2; overflow: elide; }
+            Text { text: root.e.note; font-size: 11.5px; color: Theme.t3; overflow: elide; }
+        }
+        Text {
+            text: root.e.value;
+            font-size: 13.5px;
+            font-weight: 600;
+            color: root.e.active ? Theme.t1 : Theme.t3;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component ProcRowView inherits Rectangle {
+    in property <GpuProcRow> r;
+    height: 32px;
+    background: ta.has-hover ? Theme.hover : transparent;
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { Live.page = 0; Live.select(root.r.pid); }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) {
+                Live.menu-open("", root.r.pid);
+                Live.show-menu-at(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 10px;
+        VerticalLayout { alignment: center; Badge { letter: root.r.initial; tint: root.r.tint; } }
+        Text { horizontal-stretch: 1; min-width: 0; preferred-width: 0; text: root.r.name; font-size: 13.5px; color: Theme.t1; vertical-alignment: center; overflow: elide; }
+        Text { width: 150px; text: root.r.engines; font-size: 13px; color: Theme.t2; vertical-alignment: center; overflow: elide; }
+        HorizontalLayout {
+            width: 110px;
+            spacing: 8px;
+            Text { text: root.r.gpu-text; font-size: 13px; color: Theme.t1; vertical-alignment: center; horizontal-alignment: right; horizontal-stretch: 1; }
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 44px;
+                    height: 4px;
+                    border-radius: 2px;
+                    background: Theme.stroke2;
+                    Rectangle { animate width { duration: 480ms; easing: cubic-bezier(0.4, 0, 0.2, 1); } x: 0; width: parent.width * min(1, root.r.gpu); border-radius: 2px; background: Theme.c-gpu; }
+                }
+            }
+        }
+        Text { width: 80px; text: root.r.ded-text; font-size: 13px; color: Theme.t1; vertical-alignment: center; horizontal-alignment: right; }
+        Text { width: 70px; text: root.r.shared-text; font-size: 13px; color: Theme.t2; vertical-alignment: center; horizontal-alignment: right; }
+    }
+}
+
+export component GpuPage inherits VerticalLayout {
+    PageHead {
+        title: Live.gpu-name;
+        meta: Live.gpu-meta;
+        DevTabs { tabs: Live.gpu-devs; current <=> Live.gpu-sel; tint: Theme.c-gpu; }
+    }
+    VerticalLayout {
+        padding-left: 32px;
+        padding-right: 32px;
+        padding-bottom: 24px;
+        spacing: 12px;
+        vertical-stretch: 1;
+        HorizontalLayout {
+            spacing: 12px;
+            height: 128px;
+            Kpi { label: "Utilization"; value: Live.gpu-util; details: Live.gpu-util-stats; frac: Live.gpu-util-frac; tint: Theme.c-gpu; gauge: true; order: 0; }
+            Kpi { label: Live.gpu-mem-title; value: Live.gpu-mem; unit: Live.gpu-mem-of; caption: Live.gpu-mem-note == "" ? Math.round(Live.gpu-mem-frac * 100) + "% in use" : Live.gpu-mem-note; frac: Live.gpu-mem-frac; tint: Theme.c-mem; order: 1; }
+            if Live.gpu-has-temp: Kpi { label: "Temperature"; value: Live.gpu-temp; unit: "°C"; caption: Live.gpu-temp-note == "" ? "Of 100 °C" : Live.gpu-temp-note; frac: Live.gpu-temp-frac; tint: Live.gpu-temp-frac >= 0.85 ? Theme.danger : Live.gpu-temp-frac >= 0.7 ? Theme.warn : Theme.c-disk; order: 2; }
+            if Live.gpu-has-power: Kpi { label: "Board power"; value: Live.gpu-power; unit: Live.gpu-power-unit == "W" ? "W" : "%"; caption: Live.gpu-power-unit == "W" ? "Drawn right now" : "Of the power limit"; frac: Live.gpu-power-frac; tint: Theme.c-net; order: 3; }
+            if Live.gpu-has-clock: Kpi { label: "Core clock"; value: Live.gpu-clock; unit: "MHz"; caption: Live.gpu-clock-note; frac: Live.gpu-clock-frac; tint: Theme.c-cpu; order: 4; }
+        }
+        Card {
+            vertical-stretch: 2;
+            min-height: 190px;
+            HorizontalLayout {
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    padding: 18px;
+                    padding-top: 14px;
+                    padding-bottom: 10px;
+                    spacing: 8px;
+                    CardTitle { title: "Engines"; note: "Utilization of each engine, last 60 seconds"; }
+                    ChartView { id: 10; vertical-stretch: 1; }
+                    Axis { }
+                }
+                Rectangle { width: 1px; background: Theme.stroke; }
+                VerticalLayout {
+                    width: 240px;
+                    padding: 12px;
+                    padding-top: 14px;
+                    spacing: 2px;
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        height: 24px;
+                        Text { text: "Now"; font-size: 13px; font-weight: 600; color: Theme.t1; }
+                        Text { text: "  click to show or hide"; font-size: 12px; color: Theme.t3; }
+                    }
+                    Flickable {
+                        vertical-stretch: 1;
+                        content-height: engines.preferred-height;
+                        engines := VerticalLayout {
+                            width: parent.width;
+                            spacing: 0;
+                            for e[i] in Live.gpu-engines: Engine { e: e; index: i; }
+                        }
+                    }
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 12px;
+            vertical-stretch: 3;
+            min-height: 280px;
+            Card {
+                horizontal-stretch: 1;
+                clip: true;
+                VerticalLayout {
+                    HorizontalLayout {
+                        padding: 16px;
+                        padding-bottom: 6px;
+                        CardTitle { title: "Processes"; note: Live.gpu-procs-note; }
+                    }
+                    HorizontalLayout {
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        spacing: 10px;
+                        height: 22px;
+                        Rectangle { width: 20px; }
+                        Th { text: "Name"; horizontal-stretch: 1; min-width: 0; preferred-width: 0; }
+                        Th { text: "Engines in use"; width: 150px; }
+                        Th { text: "Busiest engine"; width: 110px; horizontal-alignment: right; }
+                        Th { text: "Dedicated"; width: 80px; horizontal-alignment: right; }
+                        Th { text: "Shared"; width: 70px; horizontal-alignment: right; }
+                    }
+                    Rectangle { height: 1px; background: Theme.stroke; }
+                    if Live.gpu-procs.length == 0: Text {
+                        vertical-stretch: 1;
+                        text: Live.gpu-procs-note == "" ? "Reading which processes use this device…" : "No process is using this device right now.";
+                        color: Theme.t3;
+                        font-size: 13px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    if Live.gpu-procs.length > 0: ListView {
+                        vertical-stretch: 1;
+                        for r in Live.gpu-procs: ProcRowView { r: r; }
+                    }
+                }
+            }
+            VerticalLayout {
+                width: 330px;
+                spacing: 12px;
+                Card {
+                    VerticalLayout {
+                        padding: 16px;
+                        spacing: 12px;
+                        CardTitle { title: "Engine rhythm"; note: "2-second steps, last minute"; }
+                        HeatMap { rows: Live.gpu-heat; }
+                    }
+                }
+                Card {
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        padding: 16px;
+                        spacing: 12px;
+                        CardTitle { title: "Video memory by process"; note: Live.gpu-mem-split-note; }
+                        Rectangle { height: 2px; }
+                        StackBar { parts: Live.gpu-mem-split; }
+                        Rectangle { vertical-stretch: 1; }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,65 @@
+// The process menu (right-click on a process anywhere in Nyx), opened at the pointer by
+// Live.show-menu-at and shown by the window.
+import { Theme, Live } from "theme.slint";
+
+export component MenuItem inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> has-icon: true;
+    in property <bool> danger;
+    callback clicked;
+    height: 32px;
+    border-radius: 6px;
+    background: ta.has-hover ? Theme.hover : transparent;
+    ta := TouchArea { clicked => { root.clicked(); } }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 14px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            Image { width: 15px; height: 15px; source: root.icon; colorize: root.danger ? Theme.danger : Theme.t2; visible: root.has-icon; }
+        }
+        Text { text: root.text; font-size: 13px; color: root.danger ? Theme.danger : Theme.t1; vertical-alignment: center; horizontal-stretch: 1; }
+    }
+}
+
+export component MenuLine inherits Rectangle {
+    height: 9px;
+    Rectangle { y: 4px; height: 1px; background: Theme.stroke2; }
+}
+
+
+export component ProcMenu inherits Rectangle {
+        width: 230px;
+        Rectangle {
+            background: Theme.card2;
+            border-radius: 10px;
+            border-width: 1px;
+            border-color: Theme.stroke2;
+            drop-shadow-blur: 18px;
+            drop-shadow-color: #00000080;
+            VerticalLayout {
+                padding: 5px;
+                spacing: 0;
+                if Live.menu-app: MenuItem { text: "Switch to"; icon: @image-url("../assets/icons/arrow-square-out.svg"); clicked => { Live.proc-menu("switch"); } }
+                if Live.menu-group && Live.page == 0: MenuItem { text: "Expand or collapse"; icon: @image-url("../assets/icons/list-bullets.svg"); clicked => { Live.toggle-group(Live.menu-key); } }
+                if Live.menu-app || (Live.menu-group && Live.page == 0): MenuLine { }
+                if Live.menu-restart: MenuItem { text: "Restart"; icon: @image-url("../assets/icons/arrow-clockwise.svg"); clicked => { Live.proc-menu("restart"); } }
+                if !Live.menu-restart: MenuItem { text: Live.menu-group ? "End all" : "End task"; icon: @image-url("../assets/icons/x-circle.svg"); danger: true; clicked => { Live.proc-menu("end"); } }
+                if !Live.menu-restart: MenuItem { text: "End process tree"; icon: @image-url("../assets/icons/x-circle.svg"); danger: true; clicked => { Live.proc-menu("tree"); } }
+                MenuItem {
+                    text: Live.menu-suspended ? "Resume" : "Suspend";
+                    icon: Live.menu-suspended ? @image-url("../assets/icons/play.svg") : @image-url("../assets/icons/pause.svg");
+                    clicked => { Live.proc-menu("suspend"); }
+                }
+                MenuLine { }
+                MenuItem { text: "Open file location"; icon: @image-url("../assets/icons/folder-open.svg"); clicked => { Live.proc-menu("location"); } }
+                MenuItem { text: "Search online"; icon: @image-url("../assets/icons/magnifying-glass.svg"); clicked => { Live.proc-menu("search"); } }
+                MenuItem { text: "Properties"; icon: @image-url("../assets/icons/info.svg"); clicked => { Live.proc-menu("properties"); } }
+                MenuLine { }
+                MenuItem { text: "Copy name"; icon: @image-url("../assets/icons/copy.svg"); clicked => { Live.proc-menu("copy-name"); } }
+                MenuItem { text: "Copy path"; icon: @image-url("../assets/icons/copy.svg"); clicked => { Live.proc-menu("copy-path"); } }
+            }
+        }
+    }

@@ -1,0 +1,103 @@
+// The Power page: the power plan, and each battery (a laptop's own, or a UPS).
+import { Theme, Live, Stat, PowerPlan, BatteryCard } from "theme.slint";
+import { Card, PageHead, StatGrid, CardTitle } from "parts.slint";
+
+component PlanRow inherits Rectangle {
+    in property <PowerPlan> plan;
+    height: 44px;
+    border-radius: Theme.r-ctl;
+    background: root.plan.active ? Theme.accent.with-alpha(0.12) : ta.has-hover ? Theme.hover : transparent;
+    border-width: 1px;
+    border-color: root.plan.active ? Theme.accent.with-alpha(0.6) : Theme.stroke;
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 12px;
+        // a radio mark
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 16px;
+                height: 16px;
+                border-radius: 8px;
+                border-width: root.plan.active ? 5px : 1.5px;
+                border-color: root.plan.active ? Theme.accent : Theme.t3;
+            }
+        }
+        Text { text: root.plan.name; font-size: 14px; color: Theme.t1; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+        if root.plan.active: Text { text: "Active"; font-size: 12.5px; color: Theme.accent; vertical-alignment: center; }
+    }
+    ta := TouchArea {
+        mouse-cursor: root.plan.active ? default : pointer;
+        clicked => { if (!root.plan.active) { Live.power-plan(root.plan.id); } }
+    }
+}
+
+component BatteryView inherits Card {
+    in property <BatteryCard> b;
+    VerticalLayout {
+        padding: 20px;
+        padding-top: 16px;
+        spacing: 14px;
+        CardTitle { title: root.b.name; note: root.b.state; }
+        HorizontalLayout {
+            spacing: 20px;
+            Text { text: Math.round(root.b.percent) + "%"; font-family: Theme.condensed; font-weight: 600; font-size: 44px; color: root.b.percent <= 15 && !root.b.charging ? Theme.danger : Theme.c-cpu; vertical-alignment: center; width: 120px; }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                // the charge, as a battery-shaped bar
+                Rectangle {
+                    height: 26px;
+                    border-radius: 6px;
+                    border-width: 1.5px;
+                    border-color: Theme.stroke2;
+                    Rectangle {
+                        x: 3px;
+                        y: 3px;
+                        height: parent.height - 6px;
+                        width: (parent.width - 6px) * max(0, min(1, root.b.percent / 100));
+                        animate width { duration: 400ms; easing: ease-out; }
+                        border-radius: 4px;
+                        background: root.b.percent <= 15 && !root.b.charging ? Theme.danger : Theme.c-cpu;
+                    }
+                }
+            }
+        }
+        if root.b.stats.length > 0: Rectangle { height: 1px; background: Theme.stroke; }
+        if root.b.stats.length > 0: StatGrid { items: root.b.stats; }
+    }
+}
+
+export component PowerPage inherits VerticalLayout {
+    PageHead { title: "Power"; meta: Live.power-note; }
+    Flickable {
+        vertical-stretch: 1;
+        VerticalLayout {
+            padding-left: 32px;
+            padding-right: 32px;
+            padding-bottom: 24px;
+            spacing: 12px;
+            alignment: start;
+            for b in Live.batteries: BatteryView { b: b; }
+            if Live.batteries.length == 0: Card {
+                VerticalLayout {
+                    padding: 20px;
+                    padding-top: 16px;
+                    spacing: 6px;
+                    CardTitle { title: "Battery"; note: ""; }
+                    Text { text: "This PC has no battery; it runs on mains power."; font-size: 13.5px; color: Theme.t2; }
+                }
+            }
+            Card {
+                VerticalLayout {
+                    padding: 20px;
+                    padding-top: 16px;
+                    spacing: 10px;
+                    CardTitle { title: Live.os == "Windows" ? "Power plan" : "Power profile"; note: Live.power-plan-note; }
+                    for p in Live.power-plans: PlanRow { plan: p; }
+                }
+            }
+        }
+    }
+}
