@@ -2780,7 +2780,7 @@ dependencies = [
 
 [[package]]
 name = "nyx"
-version = "1.0.10"
+version = "1.0.11"
 dependencies = [
  "nyx-core",
  "slint",
@@ -2791,7 +2791,7 @@ dependencies = [
 
 [[package]]
 name = "nyx-core"
-version = "1.0.10"
+version = "1.0.11"
 dependencies = [
  "libc",
  "minisign-verify",

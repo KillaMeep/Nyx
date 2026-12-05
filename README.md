@@ -49,6 +49,25 @@ suspicious in a new app. If yours flags it, please
 [report it as a false positive](https://www.microsoft.com/wdsi/filesubmission) and
 [open an issue](https://github.com/KillaMeep/Nyx/issues).
 
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by
+[SignPath Foundation](https://signpath.org).
+
+Releases are built from this repository by GitHub Actions and signed only after the maintainer approves
+them. Committers, reviewers and approvers: [KillaMeep](https://github.com/KillaMeep).
+
+## Privacy
+
+Nyx collects no personal data and has no telemetry or accounts. It connects to the internet only for these:
+
+- checking for updates and downloading them, from `updates.fluxure.org` (you can turn this off in
+  Settings > About)
+- downloading the PawnIO driver from its official GitHub releases, once, when Nyx first runs as
+  administrator
+- the network speed test, against `speed.cloudflare.com`, when you start one
+- "Search online" in a process's menu, which opens a DuckDuckGo search in your browser
+
 ## License
 
 Nyx is free software under the [GNU General Public License v3.0](LICENSE).
