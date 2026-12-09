@@ -97,6 +97,25 @@ mod imp {
         ok
     }
 
+    /// SHA-256 through Windows' own cryptography library
+    fn sha256_hex(data: &[u8]) -> Option<String> {
+        use windows_sys::Win32::Security::Cryptography::{BCRYPT_SHA256_ALG_HANDLE, BCryptHash};
+        let mut out = [0u8; 32];
+        let ok = unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, std::ptr::null(), 0, data.as_ptr(), data.len() as u32, out.as_mut_ptr(), 32) } == 0;
+        ok.then(|| out.iter().map(|b| format!("{b:02x}")).collect())
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn hashes_and_fetches_the_pinned_installer() {
+        assert_eq!(sha256_hex(b"abc").unwrap(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        // network: the real download through WinHTTP, following GitHub's redirect
+        if std::env::var("NYX_NET_TESTS").is_ok() {
+            let bytes = crate::update::http::get(SETUP_URL, &|_, _| {}).unwrap();
+            assert_eq!(sha256_hex(&bytes).as_deref(), Some(SETUP_SHA256));
+        }
+    }
+
     /// Downloads the official PawnIO installer, checks it is exactly the pinned file, and runs it
     /// silently. Needs administrator rights.
     pub fn install_pawnio() -> Result<(), String> {
@@ -104,22 +123,18 @@ mod imp {
         if pawnio_present() {
             return Ok(());
         }
+        let bytes = crate::update::http::get(SETUP_URL, &|_, _| {}).map_err(|_| "Could not download the PawnIO driver.".to_string())?;
+        if sha256_hex(&bytes).as_deref() != Some(SETUP_SHA256) {
+            return Err("The downloaded PawnIO installer was not the expected file; nothing was installed.".into());
+        }
         let dir = std::env::temp_dir().join(format!("nyx-pawnio-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let exe = dir.join("PawnIO_setup.exe");
+        if std::fs::write(&exe, &bytes).is_err() {
+            let _ = std::fs::remove_dir_all(&dir);
+            return Err("Could not save the PawnIO installer.".into());
+        }
         let quiet = 0x0800_0000; // CREATE_NO_WINDOW
-        let got = std::process::Command::new("curl.exe").args(["-sSLf", "-o"]).arg(&exe).arg(SETUP_URL).creation_flags(quiet).status();
-        if !got.is_ok_and(|s| s.success()) {
-            let _ = std::fs::remove_dir_all(&dir);
-            return Err("Could not download the PawnIO driver.".into());
-        }
-        // certutil prints the hash on its second line
-        let hash = std::process::Command::new("certutil.exe").arg("-hashfile").arg(&exe).arg("SHA256").creation_flags(quiet).output();
-        let matches = hash.is_ok_and(|o| String::from_utf8_lossy(&o.stdout).lines().nth(1).is_some_and(|l| l.replace(' ', "").eq_ignore_ascii_case(SETUP_SHA256)));
-        if !matches {
-            let _ = std::fs::remove_dir_all(&dir);
-            return Err("The downloaded PawnIO installer was not the expected file; nothing was installed.".into());
-        }
         let r = std::process::Command::new(&exe).args(["-install", "-silent"]).creation_flags(quiet).status();
         let _ = std::fs::remove_dir_all(&dir);
         match r {

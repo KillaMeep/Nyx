@@ -51,6 +51,12 @@ pub fn restartable(name: &str) -> bool {
 /// since a second explorer.exe may just be a folder window. Start, Search and the other packaged
 /// hosts are reactivated by Windows, so only Explorer and ctfmon are started by hand.
 pub fn restart(pids: &[u32], name: &str, exe: &str) -> Result<(), String> {
+    // Explorer goes through the Restart Manager, the way installers restart it: it asks Explorer to
+    // close and starts it again as the signed-in user, even when Nyx runs as administrator
+    #[cfg(windows)]
+    if name.eq_ignore_ascii_case("explorer.exe") && imp::restart_with_manager(pids) {
+        return Ok(());
+    }
     let mut err = None;
     for &pid in pids {
         if let Err(e) = proc_action(pid, ProcAction::End) {
@@ -225,12 +231,61 @@ mod imp {
         if ok { Ok(()) } else { Err(format!("Windows refused the request for process {pid}.")) }
     }
 
+    /// opens the folder in File Explorer with the file selected
+    /// Closes the processes and starts them again with the Restart Manager. False when it could
+    /// not, and the caller falls back to ending them.
+    pub fn restart_with_manager(pids: &[u32]) -> bool {
+        use windows_sys::Win32::Foundation::FILETIME;
+        use windows_sys::Win32::System::RestartManager::{RM_UNIQUE_PROCESS, RmEndSession, RmForceShutdown, RmRegisterResources, RmRestart, RmShutdown, RmStartSession};
+        use windows_sys::Win32::System::Threading::{GetProcessTimes, PROCESS_QUERY_LIMITED_INFORMATION};
+        // the Restart Manager tells processes apart by id and start time
+        let procs: Vec<RM_UNIQUE_PROCESS> = pids
+            .iter()
+            .filter_map(|&pid| unsafe {
+                let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+                if h.is_null() {
+                    return None;
+                }
+                let z = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+                let (mut created, mut a, mut b, mut c) = (z, z, z, z);
+                let ok = GetProcessTimes(h, &mut created, &mut a, &mut b, &mut c) != 0;
+                CloseHandle(h);
+                ok.then_some(RM_UNIQUE_PROCESS { dwProcessId: pid, ProcessStartTime: created })
+            })
+            .collect();
+        if procs.is_empty() {
+            return false;
+        }
+        let mut session = 0u32;
+        let mut key = [0u16; 33];
+        if unsafe { RmStartSession(&mut session, 0, key.as_mut_ptr()) } != 0 {
+            return false;
+        }
+        let ok = unsafe {
+            RmRegisterResources(session, 0, std::ptr::null(), procs.len() as u32, procs.as_ptr(), 0, std::ptr::null()) == 0
+                && RmShutdown(session, RmForceShutdown as u32, None) == 0
+                && RmRestart(session, 0, None) == 0
+        };
+        unsafe { RmEndSession(session) };
+        ok
+    }
+
     pub fn open_location(path: &str) -> Result<(), String> {
-        std::process::Command::new("explorer.exe")
-            .arg(format!("/select,{path}"))
-            .spawn()
-            .map(|_| ())
-            .map_err(|e| e.to_string())
+        use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
+        use windows_sys::Win32::UI::Shell::{ILCreateFromPathW, ILFree, SHOpenFolderAndSelectItems};
+        let p: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
+        unsafe {
+            let init = CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32);
+            let item = ILCreateFromPathW(p.as_ptr());
+            let ok = !item.is_null() && SHOpenFolderAndSelectItems(item, 0, std::ptr::null(), 0) >= 0;
+            if !item.is_null() {
+                ILFree(item);
+            }
+            if init >= 0 {
+                CoUninitialize();
+            }
+            if ok { Ok(()) } else { Err("Could not open the folder.".into()) }
+        }
     }
 }
 

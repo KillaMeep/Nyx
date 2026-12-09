@@ -96,6 +96,8 @@ pub struct PageModels {
     last_sys: (u64, String),
     last_text: f64,
     gpu_sel: i32,
+    /// the GPU the sidebar and Overview show: the busiest one, kept until another is clearly busier
+    gpu_main: usize,
     disk_sel: i32,
     net_sel: i32,
 }
@@ -150,6 +152,7 @@ impl PageModels {
             last_sys: (u64::MAX, String::new()),
             last_text: -1.0,
             gpu_sel: -1,
+            gpu_main: 0,
             disk_sel: -1,
             net_sel: -1,
         };
@@ -286,6 +289,27 @@ fn size_text(bytes: u64) -> String {
     if g >= 1000.0 { format!("{:.1} TB", g / 1024.0) } else { format!("{g:.0} GB") }
 }
 
+/// Average of a series over the last `secs` seconds.
+fn avg_in(s: &nyx_core::Series, from: f64) -> f32 {
+    let i = s.t.partition_point(|&t| t < from);
+    let n = s.v.len().saturating_sub(i);
+    if n == 0 { 0.0 } else { s.v.iter().skip(i).sum::<f32>() / n as f32 }
+}
+
+/// Which GPU the summaries show. On a laptop the integrated GPU often does the work while the
+/// discrete one sleeps, so the busiest GPU over the last ten seconds wins; it only changes when
+/// another is busier by five points, so the tile doesn't flip between two quiet GPUs.
+/// NPUs and other accelerators never count.
+fn main_gpu(app: &mut App, st: &State, now: f64) -> Option<usize> {
+    let gpus: Vec<usize> = (0..st.gpus.len()).filter(|&i| is_gpu(st.gpus[i].info.kind)).collect();
+    let first = *gpus.first()?;
+    let load = |i: usize| avg_in(&st.gpus[i].util, now - 10.0);
+    let cur = if gpus.contains(&app.p.gpu_main) { app.p.gpu_main } else { first };
+    let best = gpus.iter().copied().max_by(|&a, &b| load(a).total_cmp(&load(b))).unwrap_or(first);
+    app.p.gpu_main = if best != cur && load(best) > load(cur) + 5.0 { best } else { cur };
+    Some(app.p.gpu_main)
+}
+
 fn max_in(s: &nyx_core::Series, from: f64) -> f32 {
     let i = s.t.partition_point(|&t| t < from);
     s.v.iter().skip(i).copied().fold(0.0, f32::max)
@@ -306,18 +330,21 @@ pub fn sidebar(app: &mut App, live: &Live, st: &State, now: f64, dpr: f32, text:
         hi,
         dot: false,
     };
+    let main = main_gpu(app, st, now);
     if app.frame % app.every == 0 {
-        if let Some(g) = st.gpus.first() {
+        if let Some(g) = main.map(|i| &st.gpus[i]) {
             app.render_chart(SIDE_GPU, dpr, now, &side(slow_delay), &[line(&g.util, page == 3, Bound::Fixed(100.0), pal().gpu)], None);
         }
         app.render_chart(SIDE_DISK, dpr, now, &side(fast_delay), &[line(&st.disk_total, page == 4, Bound::Auto { floor: 1.0 * MIB as f32 }, pal().disk)], None);
         app.render_chart(SIDE_NET, dpr, now, &side(slow_delay), &[line(&st.net_total, page == 5, Bound::Auto { floor: 64.0 * 1024.0 }, pal().net)], None);
     }
     if text {
-        live.set_has_gpu(!st.gpus.is_empty());
-        if let Some(g) = st.gpus.first() {
+        live.set_has_gpu(main.is_some());
+        if let Some(i) = main {
+            let g = &st.gpus[i];
             let kinds: Vec<DeviceKind> = st.gpus.iter().map(|g| g.info.kind).collect();
-            live.set_side_gpu_label(device_label(&kinds, 0).split(' ').next().unwrap_or("GPU").into());
+            // "GPU 1" when there are several, so it is clear which one the tile shows
+            live.set_side_gpu_label(device_label(&kinds, i).into());
             live.set_side_gpu(format!("{}%", g.util.at(now - slow_delay).round()).into());
         }
         live.set_side_disk(format!("{:.1} MB/s", st.disk_total.at(now - fast_delay) as f64 / MIB).into());
@@ -1028,7 +1055,7 @@ pub fn overview(app: &mut App, live: &Live, st: &State, now: f64, dpr: f32) {
         let line = |s, hi: Bound, c: [u8; 3]| Line { s, color: rgba(c, 1.0), fill: Some(rgba(c, 0.14)), width: 2.0, lo: Bound::Fixed(0.0), hi, dot: false };
         app.render_chart(OV_CPU, dpr, now, &tile(fast), &[line(&st.cpu_total, Bound::Fixed(100.0), pal().cpu)], None);
         app.render_chart(OV_MEM, dpr, now, &tile(fast), &[line(&st.mem_used, Bound::Fixed(st.mem.total.max(1) as f32), pal().mem)], None);
-        if let Some(g) = st.gpus.first() {
+        if let Some(g) = main_gpu(app, st, now).map(|i| &st.gpus[i]) {
             app.render_chart(OV_GPU, dpr, now, &tile(slow), &[line(&g.util, Bound::Fixed(100.0), pal().gpu)], None);
         }
         app.render_chart(OV_DISK, dpr, now, &tile(fast), &[line(&st.disk_total, Bound::Auto { floor: MIB as f32 }, pal().disk)], None);
@@ -1053,7 +1080,8 @@ pub fn overview(app: &mut App, live: &Live, st: &State, now: f64, dpr: f32) {
     live.set_ov_cpu_sub(cpu_sub.into());
     live.set_ov_mem(format!("{} GB", gb(used)).into());
     live.set_ov_mem_sub(format!("of {} GB · {}% in use", gb(total), (used / total * 100.0).round()).into());
-    if let Some(g) = st.gpus.first() {
+    let main = main_gpu(app, st, now);
+    if let Some(g) = main.map(|i| &st.gpus[i]) {
         let mut s = short_name(&g.info.name);
         if let Some(t) = g.last.temperature {
             s += &format!(" · {t:.0} °C");
@@ -1082,10 +1110,10 @@ pub fn overview(app: &mut App, live: &Live, st: &State, now: f64, dpr: f32) {
     sync(&app.p.ov_top_mem, top_mem);
 
     let cpu = st.cpu_total.at(r);
-    let gpu = st.gpus.first().map(|g| g.util.at(now - slow)).unwrap_or(0.0);
+    let gpu = main.map(|i| st.gpus[i].util.at(now - slow)).unwrap_or(0.0);
     live.set_ov_cpu_frac((cpu / 100.0).clamp(0.0, 1.0));
     live.set_ov_mem_frac((used / total).clamp(0.0, 1.0) as f32);
-    live.set_ov_gpu_frac(if st.gpus.is_empty() { -1.0 } else { (gpu / 100.0).clamp(0.0, 1.0) });
+    live.set_ov_gpu_frac(if main.is_none() { -1.0 } else { (gpu / 100.0).clamp(0.0, 1.0) });
     let disk_busy = st.disks.iter().map(|d| d.active.at(r)).fold(0.0f32, f32::max);
     live.set_ov_disk_frac(if st.disks.is_empty() { -1.0 } else { (disk_busy / 100.0).clamp(0.0, 1.0) });
 
@@ -1115,8 +1143,11 @@ pub fn overview(app: &mut App, live: &Live, st: &State, now: f64, dpr: f32) {
             say(format!("Every drive has room. The fullest, {}, is {pct:.0}% full.", v.mount), tint(pal().disk));
         }
     }
-    if let Some(t) = st.gpus.first().and_then(|g| g.last.temperature).filter(|&t| t >= 83.0) {
-        say(format!("The graphics card is running hot, at {t:.0} °C."), warn);
+    // any GPU, not only the one on the tile
+    let hot = st.gpus.iter().filter_map(|g| g.last.temperature.map(|t| (g, t))).max_by(|a, b| a.1.total_cmp(&b.1));
+    if let Some((g, t)) = hot.filter(|h| h.1 >= 83.0) {
+        let which = if st.gpus.iter().filter(|g| is_gpu(g.info.kind)).count() > 1 { short_name(&g.info.name) } else { "The graphics card".to_string() };
+        say(format!("{which} is running hot, at {t:.0} °C."), warn);
     }
     if st.uptime > 7 * 86_400 {
         say(format!("Up for {}. A restart clears leftovers and finishes pending updates.", duration_text(st.uptime)), tint(pal().net));

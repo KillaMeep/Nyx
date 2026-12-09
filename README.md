@@ -49,14 +49,6 @@ suspicious in a new app. If yours flags it, please
 [report it as a false positive](https://www.microsoft.com/wdsi/filesubmission) and
 [open an issue](https://github.com/KillaMeep/Nyx/issues).
 
-## Code signing policy
-
-Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by
-[SignPath Foundation](https://signpath.org).
-
-Releases are built from this repository by GitHub Actions and signed only after the maintainer approves
-them. Committers, reviewers and approvers: [KillaMeep](https://github.com/KillaMeep).
-
 ## Privacy
 
 Nyx collects no personal data and has no telemetry or accounts. It connects to the internet only for these:

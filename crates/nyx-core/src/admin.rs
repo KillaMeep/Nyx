@@ -13,11 +13,63 @@ fn handoff() -> std::path::PathBuf {
     std::env::temp_dir().join("nyx-elevated-args.txt")
 }
 
+/// Task Scheduler's API, for creating, removing and starting the task.
 #[cfg(windows)]
-fn schtasks(args: &[&str]) -> std::io::Result<std::process::Output> {
-    use std::os::windows::process::CommandExt;
-    // CREATE_NO_WINDOW: no console flashing up
-    std::process::Command::new("schtasks.exe").args(args).creation_flags(0x0800_0000).output()
+mod scheduler {
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize};
+    use windows::Win32::System::TaskScheduler::{ITaskFolder, ITaskService, TASK_CREATE_OR_UPDATE, TASK_LOGON_INTERACTIVE_TOKEN, TaskScheduler};
+    use windows::Win32::System::Variant::VARIANT;
+    use windows::core::BSTR;
+
+    /// runs `f` with the root folder of a connected Task Scheduler
+    fn with_root<T>(f: impl FnOnce(&ITaskFolder) -> windows::core::Result<T>) -> Result<T, String> {
+        unsafe {
+            let init = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let r = (|| {
+                let svc: ITaskService = CoCreateInstance(&TaskScheduler, None, CLSCTX_INPROC_SERVER)?;
+                let none = VARIANT::default();
+                svc.Connect(&none, &none, &none, &none)?;
+                f(&svc.GetFolder(&BSTR::from(r"\"))?)
+            })();
+            if init.is_ok() {
+                CoUninitialize();
+            }
+            r.map_err(|e| e.message())
+        }
+    }
+
+    /// creates the task from its XML, or replaces it
+    pub fn register(task: &str, xml: &str) -> Result<(), String> {
+        with_root(|root| unsafe {
+            let none = VARIANT::default();
+            root.RegisterTask(&BSTR::from(task), &BSTR::from(xml), TASK_CREATE_OR_UPDATE.0, &none, &none, TASK_LOGON_INTERACTIVE_TOKEN, &none).map(|_| ())
+        })
+    }
+
+    pub fn delete(task: &str) -> Result<(), String> {
+        with_root(|root| unsafe { root.DeleteTask(&BSTR::from(task), 0) })
+    }
+
+    /// a disabled task that is never run, created and removed with the current user's rights
+    #[cfg(test)]
+    #[test]
+    fn registers_and_deletes_a_task() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <Principals><Principal id="Author"><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
+  <Settings><Enabled>false</Enabled></Settings>
+  <Actions Context="Author"><Exec><Command>C:\Windows\System32\rundll32.exe</Command></Exec></Actions>
+</Task>"#;
+        let name = r"\Nyx test task";
+        register(name, xml).unwrap();
+        assert!(super::listed(name));
+        delete(name).unwrap();
+        assert!(!super::listed(name));
+    }
+
+    pub fn run(task: &str) -> Result<(), String> {
+        with_root(|root| unsafe { root.GetTask(&BSTR::from(task))?.Run(&VARIANT::default()).map(|_| ()) })
+    }
 }
 
 /// whether the task exists; looked up in Task Scheduler's registry index, so checking at every
@@ -98,22 +150,11 @@ pub fn helper_main(args: &[String]) -> i32 {
             // the driver for CPU temperature and fans comes with it, under the same permission
             let _ = crate::sensors::install_pawnio();
             let Ok(exe) = std::env::current_exe() else { return 2 };
-            let xml = task_xml(&exe.to_string_lossy());
-            // Task Scheduler reads the file as UTF-16
-            let mut bytes = vec![0xFF, 0xFE];
-            bytes.extend(xml.encode_utf16().flat_map(|u| u.to_le_bytes()));
-            let file = std::env::temp_dir().join(format!("nyx-task-{}.xml", std::process::id()));
-            if std::fs::write(&file, bytes).is_err() {
-                return 3;
-            }
-            let f = file.to_string_lossy().to_string();
-            let r = schtasks(&["/create", "/tn", TASK, "/xml", &f, "/f"]);
-            let _ = std::fs::remove_file(&file);
-            r
+            scheduler::register(TASK, &task_xml(&exe.to_string_lossy()))
         } else {
-            schtasks(&["/delete", "/tn", TASK, "/f"])
+            scheduler::delete(TASK)
         };
-        if r.is_ok_and(|o| o.status.success()) { 0 } else { 1 }
+        if r.is_ok() { 0 } else { 1 }
     }
     #[cfg(not(windows))]
     {
@@ -158,7 +199,7 @@ pub fn launch_through_task(args: &[String]) -> bool {
         if std::fs::write(handoff(), text).is_err() {
             return false;
         }
-        let ok = schtasks(&["/run", "/tn", TASK]).is_ok_and(|o| o.status.success());
+        let ok = scheduler::run(TASK).is_ok();
         if !ok {
             let _ = std::fs::remove_file(handoff());
         }

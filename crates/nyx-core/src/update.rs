@@ -289,7 +289,7 @@ fn base64_decode(s: &str) -> Option<Vec<u8>> {
 }
 
 #[cfg(windows)]
-mod http {
+pub(crate) mod http {
     use std::ffi::c_void;
 
     type H = *mut c_void;
@@ -407,7 +407,7 @@ mod http {
 }
 
 #[cfg(not(windows))]
-mod http {
+pub(crate) mod http {
     use std::process::{Command, Stdio};
 
     pub fn get(url: &str, _progress: &dyn Fn(u64, u64)) -> Result<Vec<u8>, String> {
