@@ -73,7 +73,9 @@ export component Gauge inherits Rectangle {
         height: 100%;
         viewbox-width: 100;
         viewbox-height: 100;
-        stroke: Theme.stroke2;
+        // Solid, already blended over the card: a see-through track is drawn again on top of
+        // itself when the arc next to it repaints, and flashes lighter.
+        stroke: Theme.stroke2.with-alpha(1).mix(Theme.card, Theme.stroke2.to-hsv().alpha);
         stroke-width: root.thickness;
         stroke-line-cap: round;
         commands: "M 20.3 79.7 A 42 42 0 1 1 79.7 79.7";
