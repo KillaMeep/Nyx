@@ -700,6 +700,7 @@ impl Devices {
                         r.dedicated_used = v.mem.used;
                         r.temperature = v.temp.map(|t| t as f32);
                         r.power_watts = v.power_mw.map(|p| p as f32 / 1000.0);
+                        r.power_limit = v.limit_mw.filter(|&l| l > 0).map(|l| l as f32 / 1000.0);
                         r.power_pct = v.power_mw.zip(v.limit_mw).filter(|l| l.1 > 0).map(|(p, l)| p as f32 / l as f32 * 100.0);
                         r.core_mhz = v.core_mhz;
                         r.mem_mhz = v.mem_mhz;

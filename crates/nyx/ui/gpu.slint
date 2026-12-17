@@ -97,7 +97,7 @@ export component GpuPage inherits VerticalLayout {
             Kpi { label: "Utilization"; value: Live.gpu-util; details: Live.gpu-util-stats; frac: Live.gpu-util-frac; tint: Theme.c-gpu; gauge: true; order: 0; }
             Kpi { label: Live.gpu-mem-title; value: Live.gpu-mem; unit: Live.gpu-mem-of; caption: Live.gpu-mem-note == "" ? Math.round(Live.gpu-mem-frac * 100) + "% in use" : Live.gpu-mem-note; frac: Live.gpu-mem-frac; tint: Theme.c-mem; order: 1; }
             if Live.gpu-has-temp: Kpi { label: "Temperature"; value: Live.gpu-temp; unit: "°C"; caption: Live.gpu-temp-note == "" ? "Of 100 °C" : Live.gpu-temp-note; frac: Live.gpu-temp-frac; tint: Live.gpu-temp-frac >= 0.85 ? Theme.danger : Live.gpu-temp-frac >= 0.7 ? Theme.warn : Theme.c-disk; order: 2; }
-            if Live.gpu-has-power: Kpi { label: "Board power"; value: Live.gpu-power; unit: Live.gpu-power-unit == "W" ? "W" : "%"; caption: Live.gpu-power-unit == "W" ? "Drawn right now" : "Of the power limit"; frac: Live.gpu-power-frac; tint: Theme.c-net; order: 3; }
+            if Live.gpu-has-power: Kpi { label: "Board power"; value: Live.gpu-power; unit: Live.gpu-power-unit; caption: Live.gpu-power-note; frac: Live.gpu-power-frac; tint: Theme.c-net; order: 3; }
             if Live.gpu-has-clock: Kpi { label: "Core clock"; value: Live.gpu-clock; unit: "MHz"; caption: Live.gpu-clock-note; frac: Live.gpu-clock-frac; tint: Theme.c-cpu; order: 4; }
         }
         Card {

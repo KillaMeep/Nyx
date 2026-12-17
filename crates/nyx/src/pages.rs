@@ -469,12 +469,18 @@ pub fn gpu(app: &mut App, live: &Live, st: &State, now: f64, dpr: f32, hover: Op
         }
         let has_power = g.last.power_pct.is_some() || g.last.power_watts.is_some();
         live.set_gpu_has_power(has_power);
-        if let Some(p) = g.last.power_pct {
-            live.set_gpu_power(format!("{p:.0}").into());
-            live.set_gpu_power_unit("% of power limit".into());
-        } else if let Some(w) = g.last.power_watts {
+        if let Some(w) = g.last.power_watts {
             live.set_gpu_power(format!("{w:.0}").into());
             live.set_gpu_power_unit("W".into());
+            live.set_gpu_power_note(match (g.last.power_pct, g.last.power_limit) {
+                (Some(p), Some(l)) => format!("{p:.0}% of the {l:.0} W limit").into(),
+                (Some(p), None) => format!("{p:.0}% of the power limit").into(),
+                _ => "Drawn right now".into(),
+            });
+        } else if let Some(p) = g.last.power_pct {
+            live.set_gpu_power(format!("{p:.0}").into());
+            live.set_gpu_power_unit("%".into());
+            live.set_gpu_power_note("Of the power limit".into());
         }
         live.set_gpu_mem_frac(if total > 0 { used as f32 / total as f32 } else { 0.0 });
         live.set_gpu_temp_frac(g.last.temperature.map(|t| t as f32 / 100.0).unwrap_or(0.0));

@@ -56,9 +56,12 @@ pub struct DeviceReading {
     pub shared_used: u64,
     /// Degrees Celsius.
     pub temperature: Option<f32>,
-    /// Percent of the board's power limit (Windows) or watts (Linux, see `power_watts`).
+    /// Percent of the board's power limit. Windows has this for most cards.
     pub power_pct: Option<f32>,
+    /// Watts drawn. Windows has no such figure of its own, so there it comes from NVIDIA's or AMD's driver.
     pub power_watts: Option<f32>,
+    /// The power limit in watts, when the driver gives it.
+    pub power_limit: Option<f32>,
     pub fan_rpm: Option<u32>,
     pub core_mhz: Option<u32>,
     pub mem_mhz: Option<u32>,
@@ -128,10 +131,12 @@ fn kind_from_name(name: &str) -> EngineKind {
 mod imp {
     use super::*;
     use std::collections::HashMap;
+    use std::ffi::{c_char, c_void, CStr, CString};
     use std::time::Instant;
     use windows_sys::Wdk::Graphics::Direct3D::*;
-    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, LUID};
-    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, HMODULE, LUID};
+    use windows_sys::Win32::System::Com::CoTaskMemAlloc;
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryExW, LoadLibraryW, LOAD_LIBRARY_SEARCH_SYSTEM32};
     use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_INFORMATION};
 
     struct Adapter {
@@ -145,6 +150,7 @@ mod imp {
         prev: Vec<i64>,
         prev_at: Instant,
         sensors: bool,
+        watts: Option<Watts>,
         proc_prev: HashMap<u32, Vec<i64>>,
         proc_at: Instant,
     }
@@ -153,6 +159,205 @@ mod imp {
         pub info: Vec<DeviceInfo>,
         adapters: Vec<Adapter>,
         handles: HashMap<u32, (u64, HANDLE)>,
+        /// loaded the first time a card of that make reports its sensors; None inside when that failed
+        nvml: Option<Option<Nvml>>,
+        adl: Option<Option<Adl>>,
+    }
+
+    /// Whose driver to ask for a card's power in watts, and where the card is.
+    enum Watts {
+        Nvidia(CString),
+        /// bus and device number
+        Amd(i32, i32),
+    }
+
+    /// A driver library, only from System32: Nyx may be running as administrator.
+    fn system_library(name: &str) -> Option<HMODULE> {
+        let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        let lib = unsafe { LoadLibraryExW(name.as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32) };
+        (!lib.is_null()).then_some(lib)
+    }
+
+    type NvDev = *mut c_void;
+
+    /// The part of NVIDIA's management library (installed with the driver) that gives power in watts.
+    struct Nvml {
+        by_pci: unsafe extern "C" fn(*const c_char, *mut NvDev) -> i32,
+        usage: unsafe extern "C" fn(NvDev, *mut u32) -> i32,
+        limit: unsafe extern "C" fn(NvDev, *mut u32) -> i32,
+    }
+
+    impl Nvml {
+        // each symbol's type comes from the field it is stored in
+        #[allow(clippy::missing_transmute_annotations)]
+        fn load() -> Option<Nvml> {
+            unsafe {
+                let lib = system_library("nvml.dll")?;
+                let sym = |n: &CStr| GetProcAddress(lib, n.as_ptr().cast());
+                let init: unsafe extern "C" fn() -> i32 = std::mem::transmute(sym(c"nvmlInit_v2")?);
+                let nvml = Nvml {
+                    by_pci: std::mem::transmute(sym(c"nvmlDeviceGetHandleByPciBusId_v2")?),
+                    usage: std::mem::transmute(sym(c"nvmlDeviceGetPowerUsage")?),
+                    limit: std::mem::transmute(sym(c"nvmlDeviceGetEnforcedPowerLimit")?),
+                };
+                (init() == 0).then_some(nvml)
+            }
+        }
+
+        /// Watts drawn, and the power limit in watts when the card has one.
+        fn power(&self, pci: &CStr) -> Option<(f32, Option<f32>)> {
+            unsafe {
+                let mut d: NvDev = std::ptr::null_mut();
+                let (mut used, mut limit) = (0, 0);
+                if (self.by_pci)(pci.as_ptr(), &mut d) != 0 || (self.usage)(d, &mut used) != 0 {
+                    return None;
+                }
+                let has_limit = (self.limit)(d, &mut limit) == 0 && limit > 0;
+                Some((used as f32 / 1000.0, has_limit.then_some(limit as f32 / 1000.0)))
+            }
+        }
+    }
+
+    /// AMD's display library (installed with the driver): AdapterInfo in adl_structures.h.
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct AdlAdapter {
+        size: i32,
+        index: i32,
+        udid: [u8; 256],
+        bus: i32,
+        device: i32,
+        function: i32,
+        vendor: i32,
+        name: [u8; 256],
+        display: [u8; 256],
+        present: i32,
+        exist: i32,
+        driver_path: [u8; 256],
+        driver_path_ext: [u8; 256],
+        pnp: [u8; 256],
+        os_display: i32,
+    }
+
+    /// ADLPMLogDataOutput: (supported, value) for each sensor.
+    #[repr(C)]
+    struct AdlLog {
+        size: i32,
+        sensors: [[i32; 2]; 256],
+    }
+
+    const PMLOG_ASIC_POWER: usize = 23;
+    const PMLOG_BOARD_POWER: usize = 73;
+
+    /// Whole-card power where the card measures it (RX 7000 and later), otherwise the chip's.
+    fn adl_log_watts(log: &AdlLog) -> Option<f32> {
+        [PMLOG_BOARD_POWER, PMLOG_ASIC_POWER].iter().map(|&s| log.sensors[s]).find(|s| s[0] != 0 && s[1] > 0).map(|s| s[1] as f32)
+    }
+
+    struct Adl {
+        ctx: *mut c_void,
+        log: Option<unsafe extern "C" fn(*mut c_void, i32, *mut AdlLog) -> i32>,
+        /// cards from before the sensor log (RX 500 and older): power in 1/256 W
+        old_power: Option<unsafe extern "C" fn(*mut c_void, i32, i32, *mut i32) -> i32>,
+        /// bus, device and ADL's index of each card
+        cards: Vec<(i32, i32, i32)>,
+    }
+
+    // the context is only used from the thread that owns Devices
+    unsafe impl Send for Adl {}
+
+    unsafe extern "system" fn adl_alloc(size: i32) -> *mut c_void {
+        unsafe { CoTaskMemAlloc(size.max(0) as usize) }
+    }
+
+    impl Adl {
+        // each symbol's type comes from the field or variable it is stored in
+        #[allow(clippy::missing_transmute_annotations)]
+        fn load() -> Option<Adl> {
+            unsafe {
+                let lib = system_library("atiadlxx.dll")?;
+                let sym = |n: &CStr| GetProcAddress(lib, n.as_ptr().cast());
+                type Alloc = unsafe extern "system" fn(i32) -> *mut c_void;
+                let create: unsafe extern "C" fn(Alloc, i32, *mut *mut c_void) -> i32 = std::mem::transmute(sym(c"ADL2_Main_Control_Create")?);
+                let count: unsafe extern "C" fn(*mut c_void, *mut i32) -> i32 = std::mem::transmute(sym(c"ADL2_Adapter_NumberOfAdapters_Get")?);
+                let list: unsafe extern "C" fn(*mut c_void, *mut AdlAdapter, i32) -> i32 = std::mem::transmute(sym(c"ADL2_Adapter_AdapterInfo_Get")?);
+                let log = sym(c"ADL2_New_QueryPMLogData_Get").map(|f| std::mem::transmute(f));
+                let old_power = sym(c"ADL2_Overdrive6_CurrentPower_Get").map(|f| std::mem::transmute(f));
+                let mut ctx = std::ptr::null_mut();
+                // 1: only cards that are present
+                if create(adl_alloc, 1, &mut ctx) != 0 {
+                    return None;
+                }
+                let mut n = 0;
+                if count(ctx, &mut n) != 0 || n <= 0 {
+                    return None;
+                }
+                let mut infos: Vec<AdlAdapter> = vec![std::mem::zeroed(); n as usize];
+                let bytes = std::mem::size_of_val(&infos[..]) as i32;
+                if list(ctx, infos.as_mut_ptr(), bytes) != 0 {
+                    return None;
+                }
+                let cards = infos.iter().map(|i| (i.bus, i.device, i.index)).collect();
+                Some(Adl { ctx, log, old_power, cards })
+            }
+        }
+
+        /// Watts drawn by the card at a PCI address.
+        fn power(&self, bus: i32, device: i32) -> Option<f32> {
+            let index = self.cards.iter().find(|c| (c.0, c.1) == (bus, device))?.2;
+            unsafe {
+                if let Some(read) = self.log {
+                    let mut out: AdlLog = std::mem::zeroed();
+                    out.size = std::mem::size_of::<AdlLog>() as i32;
+                    if read(self.ctx, index, &mut out) == 0 {
+                        if let Some(w) = adl_log_watts(&out) {
+                            return Some(w);
+                        }
+                    }
+                }
+                let mut v = 0;
+                // 0: the total
+                (self.old_power?(self.ctx, index, 0, &mut v) == 0 && v > 0).then_some(v as f32 / 256.0)
+            }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn adl_structures_match_the_header() {
+            assert_eq!(std::mem::size_of::<AdlAdapter>(), 1572);
+            assert_eq!(std::mem::offset_of!(AdlAdapter, bus), 264);
+            assert_eq!(std::mem::size_of::<AdlLog>(), 2052);
+        }
+
+        #[test]
+        fn board_power_wins_over_chip_power() {
+            let mut log = AdlLog { size: 0, sensors: [[0; 2]; 256] };
+            assert_eq!(adl_log_watts(&log), None);
+            log.sensors[PMLOG_ASIC_POWER] = [1, 180];
+            log.sensors[PMLOG_BOARD_POWER] = [0, 999];
+            assert_eq!(adl_log_watts(&log), Some(180.0));
+            log.sensors[PMLOG_BOARD_POWER] = [1, 230];
+            assert_eq!(adl_log_watts(&log), Some(230.0));
+        }
+
+        /// With or without an AMD card or driver, asking must be harmless.
+        #[test]
+        fn adl_loads_or_says_no() {
+            match Adl::load() {
+                Some(a) => {
+                    println!("ADL cards: {:?}", a.cards);
+                    for &(b, d, _) in &a.cards {
+                        println!("{b}:{d} {:?} W", a.power(b, d));
+                    }
+                    assert_eq!(a.power(-5, -5), None);
+                }
+                None => println!("no ADL"),
+            }
+        }
     }
 
     fn wide(s: &[u16]) -> String {
@@ -327,6 +532,16 @@ mod imp {
                 } else {
                     String::new()
                 };
+                let watts = if location.is_empty() {
+                    None
+                } else if lower.contains("nvidia") {
+                    CString::new(format!("0000:{:02x}:{:02x}.0", addr.BusNumber, addr.DeviceNumber)).ok().map(Watts::Nvidia)
+                } else if kind == DeviceKind::Discrete && (lower.contains("amd") || lower.contains("radeon")) {
+                    // an integrated one would give the power of the whole processor
+                    Some(Watts::Amd(addr.BusNumber as i32, addr.DeviceNumber as i32))
+                } else {
+                    None
+                };
                 info.push(DeviceInfo {
                     name: if name.is_empty() { kind.label().to_string() } else { name },
                     kind,
@@ -344,6 +559,7 @@ mod imp {
                     prev: Vec::new(),
                     prev_at: Instant::now(),
                     sensors,
+                    watts,
                     proc_prev: HashMap::new(),
                     proc_at: Instant::now(),
                 });
@@ -354,7 +570,7 @@ mod imp {
             let info = idx.iter().map(|&i| info[i].clone()).collect();
             let mut slots: Vec<Option<Adapter>> = adapters.into_iter().map(Some).collect();
             let adapters = idx.iter().map(|&i| slots[i].take().expect("each adapter is taken once")).collect();
-            Self { info, adapters, handles: HashMap::new() }
+            Self { info, adapters, handles: HashMap::new(), nvml: None, adl: None }
         }
 
         pub fn read(&mut self) -> Vec<DeviceReading> {
@@ -397,6 +613,20 @@ mod imp {
                         r.fan_rpm = (p.FanRPM > 0).then_some(p.FanRPM);
                         r.mem_mhz = (p.MemoryFrequency > 0).then(|| (p.MemoryFrequency / 1_000_000) as u32);
                     }
+                }
+                // a laptop's card that is switched off reports nothing; asking its driver would wake it
+                match &a.watts {
+                    Some(Watts::Nvidia(pci)) if r.power_pct.is_some() => {
+                        if let Some((w, limit)) = self.nvml.get_or_insert_with(Nvml::load).as_ref().and_then(|n| n.power(pci)) {
+                            r.power_watts = Some(w);
+                            r.power_limit = limit;
+                            r.power_pct = limit.map(|l| w / l * 100.0).or(r.power_pct);
+                        }
+                    }
+                    Some(Watts::Amd(bus, device)) if r.power_pct.is_some() || r.temperature.is_some() => {
+                        r.power_watts = self.adl.get_or_insert_with(Adl::load).as_ref().and_then(|l| l.power(*bus, *device));
+                    }
+                    _ => {}
                 }
                 out.push(r);
             }
