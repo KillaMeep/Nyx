@@ -49,6 +49,8 @@ mod imp {
         fn SetWindowPos(h: isize, after: isize, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
         fn ShowWindow(h: isize, cmd: i32) -> i32;
         fn TrackMouseEvent(t: *mut TrackMouse) -> i32;
+        fn SetTimer(h: isize, id: usize, ms: u32, f: usize) -> usize;
+        fn KillTimer(h: isize, id: usize) -> i32;
     }
 
     const WM_NCCALCSIZE: u32 = 0x0083;
@@ -57,7 +59,12 @@ mod imp {
     const WM_NCLBUTTONDOWN: u32 = 0x00A1;
     const WM_NCLBUTTONUP: u32 = 0x00A2;
     const WM_NCLBUTTONDBLCLK: u32 = 0x00A3;
+    const WM_TIMER: u32 = 0x0113;
     const WM_MOUSEMOVE: u32 = 0x0200;
+    const WM_ENTERMENULOOP: u32 = 0x0211;
+    const WM_EXITMENULOOP: u32 = 0x0212;
+    const WM_ENTERSIZEMOVE: u32 = 0x0231;
+    const WM_EXITSIZEMOVE: u32 = 0x0232;
     const WM_NCMOUSELEAVE: u32 = 0x02A2;
     const HTCLIENT: isize = 1;
     const HTCAPTION: isize = 2;
@@ -65,6 +72,10 @@ mod imp {
     const HTTOP: isize = 12;
     const HTTOPLEFT: isize = 13;
     const HTTOPRIGHT: isize = 14;
+
+    /// While the window is dragged or resized, or its system menu is open, Windows runs a message
+    /// loop of its own and Slint's timers stop. This timer keeps them going until that loop ends.
+    const KEEP_GOING: usize = 0x4e59;
 
     static INSTALLED: AtomicBool = AtomicBool::new(false);
     static MAX_HOVER: AtomicBool = AtomicBool::new(false);
@@ -176,6 +187,17 @@ mod imp {
                         // SW_RESTORE or SW_MAXIMIZE
                         ShowWindow(h, if IsZoomed(h) != 0 { 9 } else { 3 });
                     }
+                    return 0;
+                }
+                WM_ENTERSIZEMOVE | WM_ENTERMENULOOP => {
+                    SetTimer(h, KEEP_GOING, 10, 0);
+                }
+                WM_EXITSIZEMOVE | WM_EXITMENULOOP => {
+                    KillTimer(h, KEEP_GOING);
+                }
+                WM_TIMER if wp == KEEP_GOING => {
+                    // Slint runs its due timers after every call made this way
+                    let _ = slint::invoke_from_event_loop(|| {});
                     return 0;
                 }
                 _ => {}
