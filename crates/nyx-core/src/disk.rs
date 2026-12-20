@@ -14,6 +14,8 @@ pub struct Volume {
 #[derive(Clone, Debug, Default)]
 pub struct DiskInfo {
     pub index: u32,
+    /// Tells this disk from another that later gets the same number.
+    pub id: String,
     pub model: String,
     /// "NVMe SSD", "SSD", "HDD", "USB" …
     pub kind: String,
@@ -31,7 +33,49 @@ pub struct DiskReading {
     pub response_ms: f32,
 }
 
-pub use imp::{Disks, health};
+pub use imp::health;
+
+/// The connected disks and their counters. The counters come at once, but a disk that is struggling
+/// can take seconds to answer anything else, so the list and the volumes are read on a thread of
+/// their own and picked up with `poll`.
+pub struct Disks {
+    pub info: Vec<DiskInfo>,
+    reader: imp::Reader,
+    lists: std::sync::mpsc::Receiver<Vec<DiskInfo>>,
+}
+
+impl Disks {
+    pub fn new() -> Self {
+        let (tx, lists) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut l = imp::Lister::new();
+            // the disks first, their volumes when they answer
+            let mut send = tx.send(l.info.clone());
+            while send.is_ok() {
+                if l.maybe_refresh_volumes() {
+                    send = tx.send(l.info.clone());
+                }
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                if l.maybe_relist() {
+                    send = tx.send(l.info.clone());
+                }
+            }
+        });
+        Self { info: Vec::new(), reader: imp::Reader::new(), lists }
+    }
+
+    /// Takes the latest list; true when there was a new one.
+    pub fn poll(&mut self) -> bool {
+        let Some(info) = self.lists.try_iter().last() else { return false };
+        self.reader.set(&info);
+        self.info = info;
+        true
+    }
+
+    pub fn read(&mut self) -> Vec<DiskReading> {
+        self.reader.read()
+    }
+}
 
 /// What a disk reports about its own condition. Every field is optional: drives and drivers differ
 /// in what they answer, and some answers need administrator rights.
@@ -56,6 +100,7 @@ mod imp {
     use std::time::Instant;
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::Storage::FileSystem::*;
+    use windows_sys::Win32::System::Diagnostics::Debug::{SEM_FAILCRITICALERRORS, SetThreadErrorMode};
     use windows_sys::Win32::System::IO::DeviceIoControl;
     use windows_sys::Win32::System::Ioctl::*;
 
@@ -64,15 +109,26 @@ mod imp {
         at: Instant,
     }
 
+    /// No handle is kept between readings: an open one would stop Windows from ejecting the disk.
     struct Disk {
-        handle: HANDLE,
+        id: String,
+        path: String,
         prev: Option<Prev>,
     }
 
-    pub struct Disks {
-        pub info: Vec<DiskInfo>,
+    pub struct Reader {
         disks: Vec<Disk>,
+    }
+
+    pub struct Lister {
+        pub info: Vec<DiskInfo>,
+        /// for each disk, whether its media can be taken out
+        removable: Vec<bool>,
+        listed_at: Instant,
+        changed_at: Instant,
         volumes_at: Instant,
+        /// the drive letters in use when the volumes were last read
+        letters: u32,
     }
 
     fn wz(s: &str) -> Vec<u16> {
@@ -183,17 +239,20 @@ mod imp {
         out
     }
 
-    fn describe(h: HANDLE) -> (String, String) {
+    /// The model, the kind, and whether the media can be taken out (thumb drives and card readers).
+    fn describe(h: HANDLE) -> (String, String, bool) {
         let q = STORAGE_PROPERTY_QUERY { PropertyId: StorageDeviceProperty, QueryType: PropertyStandardQuery, AdditionalParameters: [0] };
         let mut buf = [0u8; 1024];
         let mut model = String::new();
         let mut bus = 0;
+        let mut removable = false;
         if ioctl(h, IOCTL_STORAGE_QUERY_PROPERTY, Some(&q), &mut buf) {
             let d = unsafe { &*(buf.as_ptr() as *const STORAGE_DEVICE_DESCRIPTOR) };
             let vendor = ascii_at(&buf, d.VendorIdOffset);
             let product = ascii_at(&buf, d.ProductIdOffset);
             model = if vendor.is_empty() || product.starts_with(&vendor) { product } else { format!("{vendor} {product}") };
             bus = d.BusType;
+            removable = d.RemovableMedia;
         }
         let q = STORAGE_PROPERTY_QUERY { PropertyId: StorageDeviceSeekPenaltyProperty, QueryType: PropertyStandardQuery, AdditionalParameters: [0] };
         let mut seek: DEVICE_SEEK_PENALTY_DESCRIPTOR = unsafe { std::mem::zeroed() };
@@ -205,7 +264,40 @@ mod imp {
             (_, Some(false)) => "SSD",
             _ => "Disk",
         };
-        (model, kind.to_string())
+        (model, kind.to_string(), removable)
+    }
+
+    /// The device behind a disk number, such as "\Device\Harddisk4\DR7". The last number is new
+    /// each time a disk is connected.
+    fn device(i: u32) -> Option<String> {
+        let name = wz(&format!("PhysicalDrive{i}"));
+        let mut buf = [0u16; 260];
+        let n = unsafe { QueryDosDeviceW(name.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) } as usize;
+        (n > 0).then(|| String::from_utf16_lossy(&buf[..buf.iter().position(|&c| c == 0).unwrap_or(n)]))
+    }
+
+    fn path_of(i: u32) -> String {
+        format!("\\\\.\\PhysicalDrive{i}")
+    }
+
+    /// None for a disk that gives no counters, and for a card reader without a card.
+    fn probe(i: u32, device: &str) -> Option<(DiskInfo, bool)> {
+        let h = open(&path_of(i));
+        if h == INVALID_HANDLE_VALUE {
+            return None;
+        }
+        let mut perf: DISK_PERFORMANCE = unsafe { std::mem::zeroed() };
+        let counts = ioctl(h, IOCTL_DISK_PERFORMANCE, None::<&()>, &mut perf);
+        let (model, kind, removable) = describe(h);
+        let mut geo: DISK_GEOMETRY_EX = unsafe { std::mem::zeroed() };
+        let size = if ioctl(h, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, None::<&()>, &mut geo) { geo.DiskSize.max(0) as u64 } else { 0 };
+        unsafe { CloseHandle(h) };
+        if !counts || (removable && size == 0) {
+            return None;
+        }
+        // another card in the same reader is another disk
+        let id = if removable { format!("{device} {size}") } else { device.to_string() };
+        Some((DiskInfo { index: i, id, model, kind, size, volumes: Vec::new() }, removable))
     }
 
     fn volumes() -> Vec<(u32, Volume)> {
@@ -215,8 +307,9 @@ mod imp {
         for root in buf[..n.min(buf.len())].split(|&c| c == 0).filter(|s| !s.is_empty()) {
             let root_s = String::from_utf16_lossy(root);
             let rz = wz(&root_s);
-            if unsafe { GetDriveTypeW(rz.as_ptr()) } != 3 {
-                continue; // fixed drives only
+            // 2 is removable, 3 fixed; not network drives or discs
+            if !matches!(unsafe { GetDriveTypeW(rz.as_ptr()) }, 2 | 3) {
+                continue;
             }
             let letter = root_s.trim_end_matches('\\').to_string();
             let h = open(&format!("\\\\.\\{letter}"));
@@ -247,46 +340,82 @@ mod imp {
         out
     }
 
-    impl Disks {
+    impl Lister {
         pub fn new() -> Self {
-            let mut info = Vec::new();
-            let mut disks = Vec::new();
-            for i in 0..32u32 {
-                let h = open(&format!("\\\\.\\PhysicalDrive{i}"));
-                if h == INVALID_HANDLE_VALUE {
-                    continue;
-                }
-                let mut perf: DISK_PERFORMANCE = unsafe { std::mem::zeroed() };
-                if !ioctl(h, IOCTL_DISK_PERFORMANCE, None::<&()>, &mut perf) {
-                    unsafe { CloseHandle(h) };
-                    continue;
-                }
-                let (model, kind) = describe(h);
-                let mut geo: DISK_GEOMETRY_EX = unsafe { std::mem::zeroed() };
-                let size = if ioctl(h, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, None::<&()>, &mut geo) { geo.DiskSize.max(0) as u64 } else { 0 };
-                info.push(DiskInfo { index: i, model, kind, size, volumes: Vec::new() });
-                disks.push(Disk { handle: h, prev: Some(Prev { perf, at: Instant::now() }) });
-            }
-            let mut s = Self { info, disks, volumes_at: Instant::now() };
-            s.refresh_volumes();
+            let now = Instant::now();
+            let mut s = Self { info: Vec::new(), removable: Vec::new(), listed_at: now, changed_at: now, volumes_at: now, letters: 0 };
+            s.relist();
             s
         }
 
+        /// Looks for connected and disconnected disks every two seconds; true when the list changed.
+        pub fn maybe_relist(&mut self) -> bool {
+            if self.listed_at.elapsed().as_secs() < 2 || !self.relist() {
+                return false;
+            }
+            self.changed_at = Instant::now();
+            true
+        }
+
+        fn relist(&mut self) -> bool {
+            self.listed_at = Instant::now();
+            let before: Vec<String> = self.info.iter().map(|d| d.id.clone()).collect();
+            let mut old: Vec<(DiskInfo, bool)> = self.info.drain(..).zip(self.removable.drain(..)).collect();
+            for i in 0..64u32 {
+                let Some(device) = device(i) else { continue };
+                let known = old.iter().position(|(o, _)| o.index == i).map(|p| old.swap_remove(p));
+                let found = match known {
+                    Some((o, false)) if o.id == device => Some((o, false)),
+                    known => match (probe(i, &device), known) {
+                        (Some((n, r)), Some((o, _))) if n.id == o.id => Some((o, r)),
+                        (n, _) => n,
+                    },
+                };
+                if let Some((o, r)) = found {
+                    self.info.push(o);
+                    self.removable.push(r);
+                }
+            }
+            !self.info.iter().map(|d| &d.id).eq(&before)
+        }
+
         fn refresh_volumes(&mut self) {
+            self.letters = unsafe { GetLogicalDrives() };
+            // a drive with nothing in it is an error to skip, not a message box
+            let mut mode = 0;
+            unsafe { SetThreadErrorMode(SEM_FAILCRITICALERRORS, &mut mode) };
             let vols = volumes();
+            unsafe { SetThreadErrorMode(mode, std::ptr::null_mut()) };
             for d in &mut self.info {
                 d.volumes = vols.iter().filter(|(n, _)| *n == d.index).map(|(_, v)| v.clone()).collect();
             }
             self.volumes_at = Instant::now();
         }
 
-        /// Free space changes slowly; volumes are re-read every ten seconds.
+        /// Free space changes slowly, so volumes are re-read every ten seconds, and at once when a
+        /// drive letter comes or goes. A new disk's volumes can appear a little after the disk.
         pub fn maybe_refresh_volumes(&mut self) -> bool {
-            if self.volumes_at.elapsed().as_secs() >= 10 {
+            let settling = self.changed_at.elapsed().as_secs() < 10;
+            if settling || self.volumes_at.elapsed().as_secs() >= 10 || unsafe { GetLogicalDrives() } != self.letters {
                 self.refresh_volumes();
                 true
             } else {
                 false
+            }
+        }
+    }
+
+    impl Reader {
+        pub fn new() -> Self {
+            Self { disks: Vec::new() }
+        }
+
+        /// The disks to read from now on; one that stays keeps its last counters.
+        pub fn set(&mut self, info: &[DiskInfo]) {
+            let mut old = std::mem::take(&mut self.disks);
+            for i in info {
+                let prev = old.iter().position(|o| o.id == i.id).and_then(|p| old.swap_remove(p).prev);
+                self.disks.push(Disk { id: i.id.clone(), path: path_of(i.index), prev });
             }
         }
 
@@ -295,7 +424,13 @@ mod imp {
                 .iter_mut()
                 .map(|d| {
                     let mut p: DISK_PERFORMANCE = unsafe { std::mem::zeroed() };
-                    if !ioctl(d.handle, IOCTL_DISK_PERFORMANCE, None::<&()>, &mut p) {
+                    let h = open(&d.path);
+                    if h == INVALID_HANDLE_VALUE {
+                        return DiskReading::default();
+                    }
+                    let ok = ioctl(h, IOCTL_DISK_PERFORMANCE, None::<&()>, &mut p);
+                    unsafe { CloseHandle(h) };
+                    if !ok {
                         return DiskReading::default();
                     }
                     let now = Instant::now();
@@ -322,11 +457,43 @@ mod imp {
         }
     }
 
-    impl Drop for Disks {
-        fn drop(&mut self) {
-            for d in &self.disks {
-                unsafe { CloseHandle(d.handle) };
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// A disk that was connected after the list was made is picked up and one that is gone is
+        /// dropped.
+        #[test]
+        fn relist_follows_changes() {
+            let mut l = Lister::new();
+            if l.info.is_empty() {
+                return;
             }
+            assert!(!l.relist());
+            let ids: Vec<String> = l.info.iter().map(|i| i.id.clone()).collect();
+            let gone = l.info.remove(0);
+            l.removable.remove(0);
+            assert!(l.relist());
+            assert_eq!(l.info[0].id, gone.id);
+            l.info[0].id = "another disk".into();
+            l.info.push(DiskInfo { index: 999, id: "unplugged".into(), ..Default::default() });
+            l.removable.push(false);
+            assert!(l.relist());
+            assert!(l.info.iter().map(|i| &i.id).eq(&ids));
+        }
+
+        #[test]
+        fn a_disk_that_stays_keeps_its_counters() {
+            let l = Lister::new();
+            let mut r = Reader::new();
+            r.set(&l.info);
+            assert_eq!(r.read().len(), l.info.len());
+            let had: Vec<bool> = r.disks.iter().map(|d| d.prev.is_some()).collect();
+            let mut more = l.info.clone();
+            more.insert(0, DiskInfo { index: 999, id: "new".into(), ..Default::default() });
+            r.set(&more);
+            assert!(r.disks[0].prev.is_none());
+            assert!(r.disks[1..].iter().map(|d| d.prev.is_some()).eq(had));
         }
     }
 }
@@ -351,11 +518,17 @@ mod imp {
         busy_ms: u64,
     }
 
-    pub struct Disks {
+    pub struct Reader {
+        /// each disk's id, its name in /proc/diskstats and its last counters
+        disks: Vec<(String, String, Option<Raw>)>,
+        at: Instant,
+    }
+
+    pub struct Lister {
         pub info: Vec<DiskInfo>,
         names: Vec<String>,
-        prev: Vec<Option<Raw>>,
-        at: Instant,
+        listed_at: Instant,
+        changed_at: Instant,
         volumes_at: Instant,
     }
 
@@ -403,36 +576,56 @@ mod imp {
         out
     }
 
-    impl Disks {
+    impl Lister {
         pub fn new() -> Self {
+            let now = Instant::now();
+            let mut s = Self { info: Vec::new(), names: Vec::new(), listed_at: now, changed_at: now, volumes_at: now };
+            s.relist();
+            s
+        }
+
+        /// Looks for connected and disconnected disks every two seconds; true when the list changed.
+        pub fn maybe_relist(&mut self) -> bool {
+            if self.listed_at.elapsed().as_secs() < 2 || !self.relist() {
+                return false;
+            }
+            self.changed_at = Instant::now();
+            true
+        }
+
+        fn relist(&mut self) -> bool {
+            self.listed_at = Instant::now();
             let mut names: Vec<String> = fs::read_dir("/sys/block")
                 .map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
                 .unwrap_or_default();
             names.retain(|n| !n.starts_with("loop") && !n.starts_with("ram") && !n.starts_with("zram") && !n.starts_with("dm-") && std::path::Path::new(&format!("/sys/block/{n}/device")).exists());
             names.sort();
-            let info = names
-                .iter()
-                .enumerate()
-                .map(|(i, n)| {
-                    let base = format!("/sys/block/{n}");
-                    let rd = |p: &str| fs::read_to_string(format!("{base}/{p}")).map(|s| s.trim().to_string()).unwrap_or_default();
+            let before: Vec<String> = self.info.iter().map(|d| d.id.clone()).collect();
+            let old_info = std::mem::take(&mut self.info);
+            self.names.clear();
+            for n in names {
+                let base = format!("/sys/block/{n}");
+                let rd = |p: &str| fs::read_to_string(format!("{base}/{p}")).map(|s| s.trim().to_string()).unwrap_or_default();
+                let size = rd("size").parse::<u64>().unwrap_or(0) * 512;
+                let removable = rd("removable") == "1";
+                if removable && size == 0 {
+                    continue; // a card reader without a card
+                }
+                // diskseq is new each time a disk is connected (Linux 5.15 and later)
+                let id = format!("{n} {} {size}", rd("diskseq"));
+                let index = self.info.len() as u32;
+                if let Some(k) = before.iter().position(|b| *b == id) {
+                    self.info.push(DiskInfo { index, ..old_info[k].clone() });
+                } else {
                     let rot = rd("queue/rotational") == "1";
-                    let removable = rd("removable") == "1";
-                    let kind = if n.starts_with("nvme") { "NVMe SSD" } else if removable { "USB" } else if rot { "HDD" } else { "SSD" };
+                    let usb = removable || fs::canonicalize(&base).is_ok_and(|p| p.to_string_lossy().contains("/usb"));
+                    let kind = if n.starts_with("nvme") { "NVMe SSD" } else if usb { "USB" } else if rot { "HDD" } else { "SSD" };
                     let model = rd("device/model");
-                    DiskInfo {
-                        index: i as u32,
-                        model: if model.is_empty() { n.clone() } else { model },
-                        kind: kind.into(),
-                        size: rd("size").parse::<u64>().unwrap_or(0) * 512,
-                        volumes: Vec::new(),
-                    }
-                })
-                .collect();
-            let mut s = Self { info, prev: vec![None; names.len()], names, at: Instant::now(), volumes_at: Instant::now() };
-            s.refresh_volumes();
-            s.read();
-            s
+                    self.info.push(DiskInfo { index, id, model: if model.is_empty() { n.clone() } else { model }, kind: kind.into(), size, volumes: Vec::new() });
+                }
+                self.names.push(n);
+            }
+            !self.info.iter().map(|d| &d.id).eq(&before)
         }
 
         fn refresh_volumes(&mut self) {
@@ -444,11 +637,29 @@ mod imp {
         }
 
         pub fn maybe_refresh_volumes(&mut self) -> bool {
-            if self.volumes_at.elapsed().as_secs() >= 10 {
+            // a new disk is usually mounted a little after it appears
+            if self.changed_at.elapsed().as_secs() < 10 || self.volumes_at.elapsed().as_secs() >= 10 {
                 self.refresh_volumes();
                 true
             } else {
                 false
+            }
+        }
+    }
+
+    impl Reader {
+        pub fn new() -> Self {
+            Self { disks: Vec::new(), at: Instant::now() }
+        }
+
+        /// The disks to read from now on; one that stays keeps its last counters.
+        pub fn set(&mut self, info: &[DiskInfo]) {
+            let mut old = std::mem::take(&mut self.disks);
+            for i in info {
+                let prev = old.iter().position(|o| o.0 == i.id).and_then(|p| old.swap_remove(p).2);
+                // the id starts with the name
+                let name = i.id.split(' ').next().unwrap_or_default().to_string();
+                self.disks.push((i.id.clone(), name, prev));
             }
         }
 
@@ -457,10 +668,9 @@ mod imp {
             let wall = now.duration_since(self.at).as_secs_f64().max(1e-3);
             self.at = now;
             let st = stats();
-            self.names
-                .iter()
-                .zip(self.prev.iter_mut())
-                .map(|(n, prev)| {
+            self.disks
+                .iter_mut()
+                .map(|(_, n, prev)| {
                     let cur = st.get(n).copied().unwrap_or_default();
                     let r = match prev {
                         Some(p) => {

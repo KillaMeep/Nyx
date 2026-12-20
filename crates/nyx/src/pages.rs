@@ -40,6 +40,14 @@ pub const CORE_SPARK: usize = PROC_GPU + 1;
 pub const CORE_SPARKS: usize = 64;
 pub const LAST_CHART: usize = CORE_SPARK + CORE_SPARKS - 1;
 
+/// A disk that is struggling can take seconds to answer, so it is asked on a short-lived thread.
+struct HealthCheck {
+    asked: f64,
+    /// the last answer, until the next one is in
+    last: Option<nyx_core::disk::Health>,
+    coming: Option<std::sync::mpsc::Receiver<nyx_core::disk::Health>>,
+}
+
 pub struct PageModels {
     gpu_devs: Rc<VecModel<DevTab>>,
     gpu_engines: Rc<VecModel<EngineRow>>,
@@ -50,8 +58,10 @@ pub struct PageModels {
     gpu_util_stats: Rc<VecModel<Stat>>,
     scan_parts: Rc<VecModel<MemSeg>>,
     scan_top: Rc<VecModel<Stat>>,
-    /// each disk's last health answer and when it was asked
-    health: Vec<(f64, nyx_core::disk::Health)>,
+    /// each disk's health, by disk id
+    health: HashMap<String, HealthCheck>,
+    /// the ids of the disks last shown, to notice one being connected or removed
+    disk_ids: Vec<String>,
     /// the running or finished space scan: the volume and its progress
     pub scan: Option<(String, Arc<nyx_core::scan::Scan>)>,
     disk_vols: Rc<VecModel<VolRow>>,
@@ -114,7 +124,8 @@ impl PageModels {
         gpu_util_stats: Rc::new(VecModel::default()),
         scan_parts: Rc::new(VecModel::default()),
         scan_top: Rc::new(VecModel::default()),
-        health: Vec::new(),
+        health: HashMap::new(),
+            disk_ids: Vec::new(),
         scan: None,
             disk_vols: Rc::new(VecModel::default()),
             disk_stats: Rc::new(VecModel::default()),
@@ -572,6 +583,9 @@ pub fn gpu(app: &mut App, live: &Live, st: &State, now: f64, dpr: f32, hover: Op
 }
 
 pub fn disk(app: &mut App, live: &Live, st: &State, now: f64, dpr: f32, hover: Option<f64>, text: bool) {
+    if !st.disks.iter().map(|d| &d.info.id).eq(&app.p.disk_ids) {
+        disks_changed(app, live, st);
+    }
     if st.disks.is_empty() {
         return;
     }
@@ -629,8 +643,10 @@ pub fn disk(app: &mut App, live: &Live, st: &State, now: f64, dpr: f32, hover: O
                 .collect(),
         );
         stats(&app.p.disk_stats, &[("Capacity", size_text(d.info.size)), ("Type", d.info.kind.clone())]);
-        let h = health_of(app, sel, d.info.index, now);
-        let mut hs: Vec<(&str, String)> = vec![("Condition", h.status.unwrap_or("Not reported").to_string())];
+        let answer = health_of(app, &d.info, now);
+        let unknown = if answer.is_some() { "Not reported" } else { "Checking" };
+        let h = answer.unwrap_or_default();
+        let mut hs: Vec<(&str, String)> = vec![("Condition", h.status.unwrap_or(unknown).to_string())];
         if let Some(t) = h.temp_c {
             hs.push(("Temperature", format!("{t:.0} °C")));
         }
@@ -1283,6 +1299,36 @@ pub fn cpu_top(app: &mut App, now: f64, st: &State) {
     sync(&app.p.ov_top_cpu, rows);
 }
 
+/// A disk was connected or removed. An open details view stays on its disk, or goes back to the
+/// list when that disk is gone.
+fn disks_changed(app: &mut App, live: &Live, st: &State) {
+    let ids: Vec<String> = st.disks.iter().map(|d| d.info.id.clone()).collect();
+    if live.get_disk_detail() && !app.p.disk_ids.is_empty() {
+        let shown = app.p.disk_ids.get(live.get_disk_sel().max(0) as usize);
+        match shown.and_then(|id| ids.iter().position(|i| i == id)) {
+            Some(p) => {
+                live.set_disk_sel(p as i32);
+                app.p.disk_sel = p as i32;
+            }
+            None => {
+                live.set_disk_detail(false);
+                app.p.disk_sel = -1;
+            }
+        }
+    } else {
+        app.p.disk_sel = -1;
+    }
+    for c in &mut app.charts[DISK_TILE..DISK_TILE + DISK_TILES] {
+        *c = Default::default();
+    }
+    app.p.health.retain(|id, _| ids.contains(id));
+    app.p.disk_ids = ids;
+    if st.disks.is_empty() {
+        sync(&app.p.disk_tiles, Vec::new());
+    }
+    app.p.touch();
+}
+
 /// A disk's name: the names its volumes were given ("fatso (F:)"), or, when none has one,
 /// "Local Disk (C:)" as Explorer says on Windows and "Disk 0 (/home)" elsewhere.
 fn disk_label(d: &nyx_core::DiskState) -> String {
@@ -1299,7 +1345,7 @@ fn disk_label(d: &nyx_core::DiskState) -> String {
         format!("Disk {}", d.info.index)
     } else if cfg!(windows) {
         // what Explorer calls a drive nobody named
-        format!("Local Disk ({})", letters.join(" "))
+        format!("{} ({})", if d.info.kind == "USB" { "USB Drive" } else { "Local Disk" }, letters.join(" "))
     } else {
         format!("Disk {} ({})", d.info.index, letters.join(" "))
     }
@@ -1335,14 +1381,15 @@ fn disk_tiles(app: &mut App, live: &Live, st: &State, now: f64, dpr: f32, text: 
     let tiles: Vec<DiskTile> = st
         .disks
         .iter()
-        .enumerate()
-        .map(|(i, d)| {
-            let h = health_of(app, i, d.info.index, now);
+        .map(|d| {
+            let answer = health_of(app, &d.info, now);
+            let unknown = if answer.is_some() { "Health not reported" } else { "Checking health" };
+            let h = answer.unwrap_or_default();
             let health = match (h.status, h.temp_c) {
                 (Some(s), Some(t)) => format!("{s} · {t:.0} °C"),
                 (Some(s), None) => s.to_string(),
                 (None, Some(t)) => format!("{t:.0} °C"),
-                (None, None) => "Health not reported".to_string(),
+                (None, None) => unknown.to_string(),
             };
             let health_ok = h.status.is_none_or(|s| s == "Healthy");
             let (total, free) = d.info.volumes.iter().fold((0u64, 0u64), |(t, f), v| (t + v.total, f + v.free));
@@ -1365,15 +1412,22 @@ fn disk_tiles(app: &mut App, live: &Live, st: &State, now: f64, dpr: f32, text: 
     let _ = live;
 }
 
-fn health_of(app: &mut App, i: usize, index: u32, now: f64) -> nyx_core::disk::Health {
-    if app.p.health.len() <= i {
-        app.p.health.resize(i + 1, (f64::NEG_INFINITY, Default::default()));
+/// None until the disk has answered for the first time.
+fn health_of(app: &mut App, d: &nyx_core::disk::DiskInfo, now: f64) -> Option<nyx_core::disk::Health> {
+    let c = app.p.health.entry(d.id.clone()).or_insert(HealthCheck { asked: f64::NEG_INFINITY, last: None, coming: None });
+    if let Some(h) = c.coming.as_ref().and_then(|r| r.try_recv().ok()) {
+        c.last = Some(h);
+        c.coming = None;
     }
     // a minute between questions: temperature and health change slowly
-    if now - app.p.health[i].0 >= 60.0 {
-        app.p.health[i] = (now, nyx_core::disk::health(index));
+    if c.coming.is_none() && now - c.asked >= 60.0 {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let index = d.index;
+        std::thread::spawn(move || tx.send(nyx_core::disk::health(index)));
+        c.asked = now;
+        c.coming = Some(rx);
     }
-    app.p.health[i].1.clone()
+    c.last.clone()
 }
 
 /// The space card: progress while a scan runs on this volume, the split once it is done.

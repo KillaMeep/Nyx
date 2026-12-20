@@ -5,6 +5,9 @@ fn main() {
     let mut d = Disks::new();
     let mut n = Network::new();
     println!("init {:?}", t.elapsed());
+    // the disks are listed on a thread of their own
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    d.poll();
     for i in &d.info {
         println!("Disk {} {} [{}] {} GB vols {:?}", i.index, i.model, i.kind, i.size >> 30, i.volumes.iter().map(|v| format!("{} {} {}/{} GB", v.mount, v.label, (v.total - v.free) >> 30, v.total >> 30)).collect::<Vec<_>>());
     }

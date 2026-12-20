@@ -165,6 +165,12 @@ pub struct DiskState {
     pub last: DiskReading,
 }
 
+impl DiskState {
+    fn new(info: &DiskInfo) -> Self {
+        Self { info: info.clone(), read: Series::new(FAST_HIST), write: Series::new(FAST_HIST), active: Series::new(FAST_HIST), last: DiskReading::default() }
+    }
+}
+
 pub struct NetState {
     pub info: Adapter,
     pub rx: Series,
@@ -272,7 +278,7 @@ fn run(mut src: Source, state: Arc<Mutex<State>>) {
         s.disks = disks
             .info
             .iter()
-            .map(|i| DiskState { info: i.clone(), read: Series::new(FAST_HIST), write: Series::new(FAST_HIST), active: Series::new(FAST_HIST), last: DiskReading::default() })
+            .map(DiskState::new)
             .collect();
         s.disk_gen += 1;
     }
@@ -412,7 +418,7 @@ fn run(mut src: Source, state: Arc<Mutex<State>>) {
             net_detail_tick = if view == View::Network { net_detail_tick + 1 } else { 0 };
             let gprocs = (view == View::Gpu || view == View::Processes).then(|| devices.processes(&start_times));
             let windowed = (view == View::Processes).then(crate::appinfo::windowed);
-            let vols = disks.maybe_refresh_volumes();
+            let vols = disks.poll();
             let sys = want_sys.then(|| {
                 // start types and descriptions cost an open per service, so they are read once and kept
                 let fresh = crate::system::services(details.is_empty());
@@ -462,8 +468,15 @@ fn run(mut src: Source, state: Arc<Mutex<State>>) {
                 s.gpu_gen += 1;
             }
             if vols {
-                for (d, i) in s.disks.iter_mut().zip(&disks.info) {
+                // a disk that is still there keeps its history
+                let mut old = std::mem::take(&mut s.disks);
+                for i in &disks.info {
+                    let mut d = match old.iter().position(|d| d.info.id == i.id) {
+                        Some(p) => old.swap_remove(p),
+                        None => DiskState::new(i),
+                    };
                     d.info = i.clone();
+                    s.disks.push(d);
                 }
                 s.disk_gen += 1;
             }

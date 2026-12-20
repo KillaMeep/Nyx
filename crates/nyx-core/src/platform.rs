@@ -98,9 +98,9 @@ pub(crate) fn os_extra() -> OsExtra {
 #[cfg(windows)]
 mod imp {
     use super::{OsExtra, ProcAction};
-    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::Foundation::{CloseHandle, ERROR_INVALID_PARAMETER, GetLastError, HANDLE};
     use windows_sys::Win32::System::ProcessStatus::{K32GetPerformanceInfo, PERFORMANCE_INFORMATION};
-    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SUSPEND_RESUME, PROCESS_TERMINATE, TerminateProcess};
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SUSPEND_RESUME, PROCESS_TERMINATE};
 
     #[link(name = "user32")]
     unsafe extern "system" {
@@ -117,6 +117,7 @@ mod imp {
     unsafe extern "system" {
         fn NtSuspendProcess(process: HANDLE) -> i32;
         fn NtResumeProcess(process: HANDLE) -> i32;
+        fn NtTerminateProcess(process: HANDLE, status: i32) -> i32;
     }
 
     pub fn os_extra() -> OsExtra {
@@ -211,6 +212,22 @@ mod imp {
         }
     }
 
+    /// What Windows answers when the process is already on its way out: ended, as far as Nyx is concerned.
+    const STATUS_PROCESS_IS_TERMINATING: i32 = 0xC000_010A_u32 as i32;
+
+    #[cfg(test)]
+    #[test]
+    fn ending_an_ended_process_is_fine() {
+        let mut c = std::process::Command::new("cmd.exe").args(["/c", "pause"]).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).spawn().unwrap();
+        assert_eq!(proc_action(c.id(), ProcAction::End), Ok(()));
+        c.wait().unwrap();
+        // the child's handle is still open here, so its number still leads to it
+        assert_eq!(proc_action(c.id(), ProcAction::End), Ok(()));
+        // far above any number Windows gives out
+        assert_eq!(proc_action(u32::MAX - 3, ProcAction::End), Ok(()));
+        assert!(proc_action(u32::MAX - 3, ProcAction::Suspend).is_err());
+    }
+
     pub fn proc_action(pid: u32, action: ProcAction) -> Result<(), String> {
         let access = match action {
             ProcAction::End => PROCESS_TERMINATE,
@@ -218,11 +235,15 @@ mod imp {
         };
         let h = unsafe { OpenProcess(access, 0, pid) };
         if h.is_null() {
+            if unsafe { GetLastError() } == ERROR_INVALID_PARAMETER {
+                // no process has this number any more
+                return if matches!(action, ProcAction::End) { Ok(()) } else { Err(format!("Process {pid} has already ended.")) };
+            }
             return Err(format!("Windows denied access to process {pid}. It may need Nyx to run as administrator."));
         }
         let ok = unsafe {
             match action {
-                ProcAction::End => TerminateProcess(h, 1) != 0,
+                ProcAction::End => matches!(NtTerminateProcess(h, 1), 0.. | STATUS_PROCESS_IS_TERMINATING),
                 ProcAction::Suspend => NtSuspendProcess(h) >= 0,
                 ProcAction::Resume => NtResumeProcess(h) >= 0,
             }
